@@ -18,7 +18,7 @@ from playwright.sync_api import sync_playwright
 
 # The engine's program.py alone (importing it through the package would need Home Assistant).
 _spec = importlib.util.spec_from_file_location(
-    "sc_program", pathlib.Path(__file__).parents[1] / "custom_components/sleep_climate/engine/program.py")
+    "sc_program", pathlib.Path(__file__).parents[1] / "custom_components/sleep_climate_ctp/engine/program.py")
 program = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program)
 
@@ -87,7 +87,7 @@ SHEET = "document.querySelector('.sleep-climate-pop')"
 
 
 def in_sheet(page, js):
-    card = f"{SHEET}.shadowRoot.querySelector('sleep-climate-card').shadowRoot"
+    card = f"{SHEET}.shadowRoot.querySelector('sleep-climate-ctp-card').shadowRoot"
     return page.evaluate(f"(() => {{ const s = {card}; return {js}; }})()")
 
 
@@ -180,7 +180,7 @@ def test_controls_call_the_integration(page):
     page.evaluate(plus)
     page.evaluate(plus)
     page.clock.run_for(800)
-    calls = [c for c in page.evaluate("__calls") if c[0] == "sleep_climate"]
+    calls = [c for c in page.evaluate("__calls") if c[0] == "sleep_climate_ctp"]
     assert calls[-1][1] == "adjust" and calls[-1][2] == {"temperature": 84}
     page.evaluate("__card.shadowRoot.querySelector('.plan').click()")
     assert page.evaluate("__calls")[-1][1] == "back_to_plan"

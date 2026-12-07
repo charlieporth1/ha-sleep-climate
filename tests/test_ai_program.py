@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import async_mock_service
 
-from custom_components.sleep_climate.engine import ai_program, program
+from custom_components.sleep_climate_ctp.engine import ai_program, program
 
 from .test_init import entry, switch_id  # noqa: F401 - the fixture
 
@@ -120,12 +120,12 @@ async def test_ai_designs_the_night(hass: HomeAssistant, entry, hass_ws_client) 
     assert phase.attributes["note"].startswith("Your late nights were restless")
     assert phase.attributes["schedule"][0]["temp"] == 102
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": switch_id(hass)})
+    await client.send_json_auto_id({"type": "sleep_climate_ctp/card", "entity_id": switch_id(hass)})
     run = (await client.receive_json())["result"]["run"]
     assert run["ai"] is True and run["ai_mode"] is True and run["ai_fallback"] is None
     assert [c["short"] for c in run["changes"]][:2] == ["Warmer late night", "Gentler wake"]
     assert run["normal_schedule"][0]["temp"] == 100  # the sleeper's own program, for the chart
-    from custom_components.sleep_climate.const import DOMAIN
+    from custom_components.sleep_climate_ctp.const import DOMAIN
 
     cited = hass.data[DOMAIN]["studies"].data["cited"][entry.entry_id]
     assert run["note_refs"] and set(cited) == {r["id"] for r in run["note_refs"]}
@@ -158,7 +158,7 @@ async def test_ai_falls_back_to_your_stored_biorhythm(hass: HomeAssistant, entry
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
     await hass.async_block_till_done(wait_background_tasks=True)
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": switch_id(hass)})
+    await client.send_json_auto_id({"type": "sleep_climate_ctp/card", "entity_id": switch_id(hass)})
     run = (await client.receive_json())["result"]["run"]
     assert run["ai"] is False and run["program_source"] == "mine"
     assert run["normal_schedule"][0]["temp"] == 97  # your warm-up, not the recommended 100
@@ -241,7 +241,7 @@ async def test_failed_design_says_when_it_tries_again(hass: HomeAssistant, entry
 
 async def test_a_new_version_retries_a_failed_design(hass: HomeAssistant, entry) -> None:  # noqa: F811
     """A failure recorded by an older version (whose bug may be fixed) doesn't hold the next try."""
-    from custom_components.sleep_climate.const import DOMAIN  # noqa: F401
+    from custom_components.sleep_climate_ctp.const import DOMAIN  # noqa: F401
     _bed_services(hass)
     async_mock_service(hass, "ai_task", "generate_data", supports_response=SupportsResponse.ONLY,
                        raise_exception=HomeAssistantError("provider down"))

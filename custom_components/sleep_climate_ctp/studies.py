@@ -7,7 +7,7 @@ later weeks only new papers). Measured against PubMed 11-28: first fill 20 reque
 keep to off-peak hours. Papers about animals, sleep apnea and the like are dropped.
 With an AI Task entity set (the AI note option), each new paper's abstract is boiled down once to one sentence on what
 it found, which every night's note then uses; without one, the abstract's own conclusion is used. The library and when
-each paper was last cited (per sleeper) are saved in .storage/sleep_climate.studies (~100 KB).
+each paper was last cited (per sleeper) are saved in .storage/sleep_climate_ctp.studies (~100 KB).
 
 The requests carry only the fixed search terms and the tool name (no data about the sleeper).
 """

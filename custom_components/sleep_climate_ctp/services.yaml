@@ -1,7 +1,7 @@
 adjust:
   target:
     entity:
-      integration: sleep_climate
+      integration: sleep_climate_ctp
       domain: switch
   fields:
     temperature:
@@ -30,5 +30,5 @@ adjust:
 back_to_plan:
   target:
     entity:
-      integration: sleep_climate
+      integration: sleep_climate_ctp
       domain: switch

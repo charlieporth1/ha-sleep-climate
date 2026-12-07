@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from custom_components.sleep_climate.engine import planner, program
+from custom_components.sleep_climate_ctp.engine import planner, program
 
 from .conftest import oura_history
 
@@ -146,7 +146,7 @@ def test_plan_mornings_rules():
 
 
 def test_room_temperature():
-    from custom_components.sleep_climate.engine import planner
+    from custom_components.sleep_climate_ctp.engine import planner
 
     from .conftest import oura_history
     today = dt.date(2026, 11, 18)

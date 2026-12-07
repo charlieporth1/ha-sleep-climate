@@ -25,7 +25,7 @@
     const started = Date.now();
     const hass = {
       states, user: { id: userId, is_admin: true }, locale: { language }, config: { time_zone: timeZone },
-      entities: { [data.entities.night_program]: { platform: "sleep_climate" } },
+      entities: { [data.entities.night_program]: { platform: "sleep_climate_ctp" } },
       callWS: async (m) => {
         window.__calls.push(["ws", m]);
         const d = JSON.parse(JSON.stringify(data));
@@ -39,7 +39,7 @@
     tile._config = { entity: data.entities.night_program };
     tile.addEventListener("click", () => window.__tileClicks++);
     if (card) {
-      const el = document.createElement("sleep-climate-card");
+      const el = document.createElement("sleep-climate-ctp-card");
       el.setConfig({ entity: data.entities.night_program, ...(card === true ? {} : card) });
       document.getElementById("wrap").appendChild(el);
       el.hass = hass;
@@ -47,5 +47,5 @@
     }
   };
 </script>
-<script src="../custom_components/sleep_climate/frontend/sleep-climate-card.js"></script>
+<script src="../custom_components/sleep_climate_ctp/frontend/sleep-climate-card.js"></script>
 </body></html>

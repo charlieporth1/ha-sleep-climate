@@ -1,7 +1,7 @@
 // Sleep Climate card: tonight's program against the sleeper's normal one (a line chart, with what changed and why),
 // and controls for the bed that work with any climate device: temperature, fan, mode, back to plan, off.
 //
-//   type: custom:sleep-climate-card
+//   type: custom:sleep-climate-ctp-card
 //   entity: switch.sleep_climate_alex_night_program
 //   controls: true        # optional, default true
 //   chart: true           # optional: false shows just the status and the controls
@@ -10,7 +10,7 @@
 // The usual way to use it is a button: a tile (or button card) for the Night program switch with tap_action toggle and
 // hold_action none. A tap starts tonight's program and the pop-up shows tonight's program on that phone; pressing and
 // holding the button opens the bed's controls in a sheet. The card below is optional. A card can also open them with
-// tap_action: {action: fire-dom-event, sleep_climate_controls: switch.…}.
+// tap_action: {action: fire-dom-event, sleep_climate_ctp_controls: switch.…}.
 //
 // The integration loads this file on every dashboard; there is no resource to add.
 
@@ -97,7 +97,7 @@ const MDI_CLOSE = "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41
 const MDI_COG = "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z";
 // The integration's page in Home Assistant's settings (Configure opens the settings dialog).
 function openSettings() {
-  history.pushState(null, "", "/config/integrations/integration/sleep_climate");
+  history.pushState(null, "", "/config/integrations/integration/sleep_climate_ctp");
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
 }
 const icon = (d, size = 24) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
@@ -382,7 +382,7 @@ class SleepClimateCard extends HTMLElement {
   static getConfigForm() {
     return {
       schema: [
-        { name: "entity", required: true, selector: { entity: { filter: { integration: "sleep_climate", domain: "switch" } } } },
+        { name: "entity", required: true, selector: { entity: { filter: { integration: "sleep_climate_ctp", domain: "switch" } } } },
         { name: "name", selector: { text: {} } },
         { name: "controls", selector: { boolean: {} } },
       ],
@@ -391,7 +391,7 @@ class SleepClimateCard extends HTMLElement {
   }
 
   static getStubConfig(hass) {
-    const id = Object.keys(hass.entities || {}).find((e) => e.startsWith("switch.") && hass.entities[e].platform === "sleep_climate");
+    const id = Object.keys(hass.entities || {}).find((e) => e.startsWith("switch.") && hass.entities[e].platform === "sleep_climate_ctp");
     return { entity: id || "", controls: true };
   }
 
@@ -438,7 +438,7 @@ class SleepClimateCard extends HTMLElement {
     if (key === this._key && !stale && this._data) return;
     this._key = key;
     this._fetching = true;
-    h.callWS({ type: "sleep_climate/card", entity_id: this._config.entity })
+    h.callWS({ type: "sleep_climate_ctp/card", entity_id: this._config.entity })
       .then((d) => { this._data = d; this._error = null; this._fetchedAt = Date.now(); this._built || this._build(); this._fill(); })
       .catch((e) => { this._error = e.message || String(e); this._fill(); })
       .finally(() => { this._fetching = false; });
@@ -654,7 +654,7 @@ class SleepClimateCard extends HTMLElement {
 
   // ---------- actions ----------
   _call(service, data) {
-    return this._hass.callService("sleep_climate", service, data, { entity_id: this._config.entity })
+    return this._hass.callService("sleep_climate_ctp", service, data, { entity_id: this._config.entity })
       .catch((e) => { this._error = e.message || String(e); });
   }
 
@@ -777,7 +777,7 @@ function openPopup(h, d) {
   let data = d;
   const poll = setInterval(async () => {
     if (!host.isConnected || !notePending(data)) { clearInterval(poll); return; }
-    try { data = await hassNow().callWS({ type: "sleep_climate/card", entity_id: d.entities.night_program }); } catch (e) { return; }
+    try { data = await hassNow().callWS({ type: "sleep_climate_ctp/card", entity_id: d.entities.night_program }); } catch (e) { return; }
     if (data.run.started !== d.run.started) { clearInterval(poll); return; }
     root.querySelector(".words").innerHTML = wordsHtml(data.run, { notePending: notePending(data) });
   }, 2000);
@@ -788,14 +788,14 @@ async function checkPopups() {
   const h = hassNow();
   if (!h || !h.user || !h.entities || document.visibilityState === "hidden") return;
   for (const [id, e] of Object.entries(h.entities)) {
-    if (e.platform !== "sleep_climate" || !id.startsWith("switch.")) continue;
+    if (e.platform !== "sleep_climate_ctp" || !id.startsWith("switch.")) continue;
     const st = h.states[id];
     if (!st || st.state !== "on") continue;
     const key = `sleep-climate-popup:${id}:${st.last_changed}`;
     if (wasShown(key) || popupBusy.has(key)) continue;
     popupBusy.add(key);
     try {
-      const d = await h.callWS({ type: "sleep_climate/card", entity_id: id });
+      const d = await h.callWS({ type: "sleep_climate_ctp/card", entity_id: id });
       if (!d.running || !d.popup) { markShown(key); continue; }
       // Started by someone else: their pop-up, not this one. Started by an automation or a voice assistant: the
       // people picked in the settings (everyone, if nobody is picked).
@@ -887,7 +887,7 @@ function openControls(entityId) {
       <div class="grab"></div>
       <div class="btns"><button class="cog" aria-label="${t("settings")}" hidden>${icon(MDI_COG)}</button>
         <button class="x" aria-label="${t("close")}">${icon(MDI_CLOSE)}</button></div></div></div>`;
-  const card = document.createElement("sleep-climate-card");
+  const card = document.createElement("sleep-climate-ctp-card");
   card.setConfig({ entity: entityId, chart: false, controls: true, embedded: true });
   root.querySelector(".pop").appendChild(card);
   card.hass = h;
@@ -921,7 +921,7 @@ function nightTile(e) {
   for (const n of e.composedPath ? e.composedPath() : []) {
     if (n && (n.tagName === "HUI-TILE-CARD" || n.tagName === "HUI-BUTTON-CARD")) {
       const id = n._config && n._config.entity;
-      return id && h && h.entities && h.entities[id] && h.entities[id].platform === "sleep_climate" && id.startsWith("switch.") ? id : null;
+      return id && h && h.entities && h.entities[id] && h.entities[id].platform === "sleep_climate_ctp" && id.startsWith("switch.") ? id : null;
     }
   }
   return null;
@@ -967,14 +967,14 @@ if (!window.__sleepClimateHold) {
   }
   window.addEventListener("contextmenu", (e) => { if (nightTile(e)) e.preventDefault(); }, opt);
   document.addEventListener("selectstart", (e) => { if (press || Date.now() < swallow) e.preventDefault(); }, opt);
-  window.addEventListener("ll-custom", (e) => { const id = e.detail && e.detail.sleep_climate_controls; if (id) openControls(id); });
+  window.addEventListener("ll-custom", (e) => { const id = e.detail && e.detail.sleep_climate_ctp_controls; if (id) openControls(id); });
 }
 
-if (!customElements.get("sleep-climate-card")) {
-  customElements.define("sleep-climate-card", SleepClimateCard);
+if (!customElements.get("sleep-climate-ctp-card")) {
+  customElements.define("sleep-climate-ctp-card", SleepClimateCard);
   window.customCards = window.customCards || [];
   window.customCards.push({
-    type: "sleep-climate-card",
+    type: "sleep-climate-ctp-card",
     name: "Sleep Climate",
     description: t("card_description"),
     preview: false,

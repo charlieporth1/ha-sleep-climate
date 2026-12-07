@@ -21,7 +21,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from yarl import URL
 
-from custom_components.sleep_climate.const import (
+from custom_components.sleep_climate_ctp.const import (
     DOMAIN,
     GOOGLE_AUTHORIZE,
     GOOGLE_HEALTH_API,
@@ -31,7 +31,7 @@ from custom_components.sleep_climate.const import (
     OAUTH2_TOKEN,
     OURA_API,
 )
-from custom_components.sleep_climate.engine import program
+from custom_components.sleep_climate_ctp.engine import program
 
 from .conftest import oura_history
 
@@ -247,7 +247,7 @@ async def test_whole_night(hass: HomeAssistant, entry, freezer: FrozenDateTimeFa
     modes = async_mock_service(hass, "climate", "set_hvac_mode")
     fans = async_mock_service(hass, "climate", "set_fan_mode")
     events = []
-    hass.bus.async_listen("sleep_climate_started", events.append)
+    hass.bus.async_listen("sleep_climate_ctp_started", events.append)
 
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
     await hass.async_block_till_done()
@@ -394,7 +394,7 @@ async def test_controls(hass: HomeAssistant, entry, freezer: FrozenDateTimeFacto
 
 async def test_card_data(hass: HomeAssistant, entry, hass_ws_client) -> None:
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": switch_id(hass)})
+    await client.send_json_auto_id({"type": "sleep_climate_ctp/card", "entity_id": switch_id(hass)})
     msg = await client.receive_json()
     assert msg["success"], msg
     r = msg["result"]
@@ -402,7 +402,7 @@ async def test_card_data(hass: HomeAssistant, entry, hass_ws_client) -> None:
     assert set(r["entities"]) == {"night_program", "plan", "phase", "ends"}
     assert r["run"]["end"].startswith("2026-11-19T06:40")  # if started now
     assert [s["key"] for s in r["run"]["schedule"]] == list(program.PHASES)
-    await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": "switch.nope"})
+    await client.send_json_auto_id({"type": "sleep_climate_ctp/card", "entity_id": "switch.nope"})
     assert not (await client.receive_json())["success"]
 
 
@@ -412,7 +412,7 @@ async def test_restart_with_bed_switched_off(hass: HomeAssistant, entry, freezer
     async_mock_service(hass, "climate", "set_fan_mode")
     modes = async_mock_service(hass, "climate", "set_hvac_mode")
     finished = []
-    hass.bus.async_listen("sleep_climate_finished", finished.append)
+    hass.bus.async_listen("sleep_climate_ctp_finished", finished.append)
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
     await hass.async_block_till_done()
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -429,7 +429,7 @@ async def test_failed_step_carries_on(hass: HomeAssistant, entry, freezer: Froze
     """A command that keeps failing skips that step; the program carries on and the next step is sent."""
     from homeassistant.exceptions import HomeAssistantError
 
-    from custom_components.sleep_climate import runner
+    from custom_components.sleep_climate_ctp import runner
 
     monkeypatch.setattr(runner, "RETRY_S", 0)
     temps = []
@@ -462,7 +462,7 @@ async def test_failed_step_carries_on(hass: HomeAssistant, entry, freezer: Froze
 
 
 async def test_unreachable_step_sent_when_back(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory, monkeypatch) -> None:
-    from custom_components.sleep_climate import runner
+    from custom_components.sleep_climate_ctp import runner
 
     monkeypatch.setattr(runner, "UNAVAILABLE_WAIT_S", 0)
     temps = async_mock_service(hass, "climate", "set_temperature")
@@ -511,7 +511,7 @@ async def test_ai_note(hass: HomeAssistant, entry, hass_ws_client) -> None:
                             supports_response=SupportsResponse.ONLY)
     await _with_ai(hass, entry)
     notes = []
-    hass.bus.async_listen("sleep_climate_note", notes.append)
+    hass.bus.async_listen("sleep_climate_ctp_note", notes.append)
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ai and ai[0].data["entity_id"] == "ai_task.writer"
@@ -522,7 +522,7 @@ async def test_ai_note(hass: HomeAssistant, entry, hass_ws_client) -> None:
     assert phase.attributes["note_pending"] is False
     assert notes and notes[0].data["text"] == "Tonight runs as normal, ending at 6:40 AM."
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": switch_id(hass)})
+    await client.send_json_auto_id({"type": "sleep_climate_ctp/card", "entity_id": switch_id(hass)})
     r = (await client.receive_json())["result"]
     assert r["run"]["note"].startswith("Tonight runs") and r["popup"] is True
 
@@ -661,7 +661,7 @@ async def test_daytime_start_compares_same_length(hass: HomeAssistant, entry, fr
     async_mock_service(hass, "climate", "set_fan_mode")
     async_mock_service(hass, "climate", "set_hvac_mode")
     events = []
-    hass.bus.async_listen("sleep_climate_started", events.append)
+    hass.bus.async_listen("sleep_climate_ctp_started", events.append)
     freezer.move_to(dt.datetime(2026, 11, 19, 13, 0, tzinfo=dt.timezone(dt.timedelta(hours=-8))))
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
     await hass.async_block_till_done()
@@ -673,13 +673,13 @@ async def test_daytime_start_compares_same_length(hass: HomeAssistant, entry, fr
 async def test_lie_in_start(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
     """Started 10 min before the weekend's 8:00 wake-up (a tap at 7:50, 2026-11-29): not a 10-minute wake step but
     the whole program over the usual time in bed, said in the changes and the AI's instructions."""
-    from custom_components.sleep_climate import summary
+    from custom_components.sleep_climate_ctp import summary
 
     async_mock_service(hass, "climate", "set_temperature")
     async_mock_service(hass, "climate", "set_fan_mode")
     async_mock_service(hass, "climate", "set_hvac_mode")
     events = []
-    hass.bus.async_listen("sleep_climate_started", events.append)
+    hass.bus.async_listen("sleep_climate_ctp_started", events.append)
     freezer.move_to(dt.datetime(2026, 11, 21, 7, 50, tzinfo=dt.timezone(dt.timedelta(hours=-8))))  # Saturday
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
     await hass.async_block_till_done()
@@ -709,7 +709,7 @@ async def test_oura_history_saved(hass: HomeAssistant, entry, aioclient_mock: Ai
     freezer.tick(dt.timedelta(seconds=31))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    saved = hass_storage[f"sleep_climate.{entry.entry_id}.oura"]["data"]
+    saved = hass_storage[f"sleep_climate_ctp.{entry.entry_id}.oura"]["data"]
     assert saved["sleeps"] and set(next(iter(saved["sleeps"].values()))) <= {
         "id", "day", "type", "bedtime_start", "bedtime_end", "sleep_phase_5_min", "latency", "deep_sleep_duration",
         "rem_sleep_duration", "awake_time", "total_sleep_duration", "efficiency", "average_heart_rate",
@@ -725,7 +725,7 @@ async def test_learns_from_changes(hass: HomeAssistant, entry, freezer: FrozenDa
     """Warming the late night by hand on 3 of the last nights: Repairs suggests making it the normal; fixing it does."""
     from homeassistant.helpers import issue_registry as ir
 
-    from custom_components.sleep_climate.engine import learn
+    from custom_components.sleep_climate_ctp.engine import learn
 
     assert await async_setup_component(hass, "repairs", {})
     async_mock_service(hass, "climate", "set_temperature")
@@ -766,7 +766,7 @@ async def test_popup_people(hass: HomeAssistant, entry, hass_ws_client) -> None:
     hass.states.async_set("person.alex", "home", {"user_id": "u-alex"})
     hass.config_entries.async_update_entry(entry, options={**entry.options, "popup_people": ["person.alex"]})
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": switch_id(hass)})
+    await client.send_json_auto_id({"type": "sleep_climate_ctp/card", "entity_id": switch_id(hass)})
     assert (await client.receive_json())["result"]["popup_users"] == ["u-alex"]
 
 

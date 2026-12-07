@@ -14,9 +14,9 @@ from homeassistant.core import HomeAssistant, SupportsResponse
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.sleep_climate.const import DOMAIN
-from custom_components.sleep_climate.engine import program, studies
-from custom_components.sleep_climate.studies import StudyLibrary, parse_gists, read_all
+from custom_components.sleep_climate_ctp.const import DOMAIN
+from custom_components.sleep_climate_ctp.engine import program, studies
+from custom_components.sleep_climate_ctp.studies import StudyLibrary, parse_gists, read_all
 
 from .test_init import BED, START, fake_bed, mock_oura, switch_id
 

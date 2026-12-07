@@ -1,4 +1,4 @@
-<img src="custom_components/sleep_climate/brand/logo@2x.png" alt="Sleep Climate" width="420">
+<img src="custom_components/sleep_climate_ctp/brand/logo@2x.png" alt="Sleep Climate" width="420">
 
 [![Release](https://img.shields.io/github/v/release/papptronix/ha-sleep-climate?color=c8922a&label=release)](https://github.com/papptronix/ha-sleep-climate/releases/latest)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
@@ -88,7 +88,7 @@ New adapters are small: see [Adding a device](#adding-a-device).
    or search for **Sleep Climate** in HACS (Settings → Marketplace in Home Assistant 2026.11 and later). Download it,
    then restart Home Assistant.
    *This fork* (with Google Health / Google Fit): in HACS add `https://github.com/charlieporth1/ha-sleep-climate` as a
-   custom repository (type *Integration*), or copy `custom_components/sleep_climate` into your Home Assistant
+   custom repository (type *Integration*), or copy `custom_components/sleep_climate_ctp` into your Home Assistant
    `config/custom_components/` folder.
 2. **Make a sign-in app** (once) for the source you'll use (see [Sleep data sources](#sleep-data-sources)):
    - **Oura:** at [developer.ouraring.com/applications](https://developer.ouraring.com/applications), create an
@@ -96,7 +96,7 @@ New adapters are small: see [Adding a device](#adding-a-device).
      client ID and secret. An app you made for another Oura integration works too.
    - **Google Health:** see [Setting up Google](#setting-up-google-health-or-google-fit) below.
    - **Google Fit:** the same, with the Fitness API instead.
-3. **Add it.** [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=sleep_climate)
+3. **Add it.** [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=sleep_climate_ctp)
    Pick **where your nights come from** (Oura, Google Health or Google Fit), paste the client ID and secret, and sign
    in. Then pick your name, your bed and when you wake up. That's it: the
    **Recommended** program (from sleep research, for your kind of bed) is ready. Prefer your bed's own program? Choose
@@ -194,7 +194,7 @@ If you'd rather see tonight's plan on the dashboard all the time, add the **Slee
 resource to add):
 
 ```yaml
-type: custom:sleep-climate-card
+type: custom:sleep-climate-ctp-card
 entity: switch.sleep_climate_alex_night_program
 controls: true   # optional: false hides the bed's controls
 chart: true      # optional: false shows just the status and the controls
@@ -203,7 +203,7 @@ chart: true      # optional: false shows just the status and the controls
 It shows the chart (warmer or cooler steps shaded and labelled; before you start, the program you'd get if you
 started now), the reasons with their studies, the steps, the same controls as the hold sheet, and a ⚙︎ button to the
 settings (admins). Any card can open the controls sheet with
-`tap_action: {action: fire-dom-event, sleep_climate_controls: switch.…}`.
+`tap_action: {action: fire-dom-event, sleep_climate_ctp_controls: switch.…}`.
 
 ### Settings
 
@@ -238,15 +238,15 @@ your normal program changes; ignore it and nothing does. Tonight's plan keeps ad
 | `sensor.…_program_ends` | When tonight's program ends. |
 
 **Services** (target: the Night program switch)
-- **`sleep_climate.adjust`:** change the bed now: `temperature`, `fan` (%), `fan_mode`, `hvac_mode` or `preset_mode`.
+- **`sleep_climate_ctp.adjust`:** change the bed now: `temperature`, `fan` (%), `fan_mode`, `hvac_mode` or `preset_mode`.
   During a program it holds for the step running now; `hvac_mode: "off"` ends the program.
-- **`sleep_climate.back_to_plan`:** the step running now, as planned.
+- **`sleep_climate_ctp.back_to_plan`:** the step running now, as planned.
 
 **Events**
-- **`sleep_climate_started`:** the summary, tonight's schedule, the normal schedule and the changes. Use it to build a
+- **`sleep_climate_ctp_started`:** the summary, tonight's schedule, the normal schedule and the changes. Use it to build a
   notification or a chart.
-- **`sleep_climate_note`:** the AI's note for tonight, when one is written.
-- **`sleep_climate_finished`:** fired when the program ends, with the reason: finished, switched off by hand, or the
+- **`sleep_climate_ctp_note`:** the AI's note for tonight, when one is written.
+- **`sleep_climate_ctp_finished`:** fired when the program ends, with the reason: finished, switched off by hand, or the
   device couldn't be reached.
 
 **How a run behaves:**
@@ -331,7 +331,7 @@ requests a second. With an AI task picked, each new paper's abstract is boiled
 down once to one sentence on what it found (eight papers per request, so the first fill is about 23 requests, then
 one or two a week; a paper it can't sum up is retried at most three times); without one, the abstract's own
 conclusion is used. The library (~100 KB) is kept in
-`.storage/sleep_climate.studies`.
+`.storage/sleep_climate_ctp.studies`.
 
 Each night, for each change, it picks the two studies whose findings best fit that change's reasons (stronger
 evidence and newer papers a little ahead), up to six in all. Studies cited in the last 30 days step back so others
@@ -345,7 +345,7 @@ This is a comfort tool, not medical advice.
 
 ## Adding a device
 
-A device adapter is a class in [`devices.py`](custom_components/sleep_climate/devices.py) with these methods:
+A device adapter is a class in [`devices.py`](custom_components/sleep_climate_ctp/devices.py) with these methods:
 
 - `async_apply(step, minutes, last)`: run one step (target temperature, optional fan) for `minutes`.
 - `async_adjust(change, step_minutes)`: a change from the card's controls.
@@ -355,8 +355,8 @@ A device adapter is a class in [`devices.py`](custom_components/sleep_climate/de
 `device_for()` picks an adapter from the integration that provides the entity. Most devices only need the generic
 `ClimateBed`. Write an adapter when a device needs more, as the BedJet does with its run timer.
 
-The planning engine ([`engine/`](custom_components/sleep_climate/engine)) has no Home Assistant imports. Sleep data
-sources live in [`providers/`](custom_components/sleep_climate/providers): each turns its nights into the Oura-shaped
+The planning engine ([`engine/`](custom_components/sleep_climate_ctp/engine)) has no Home Assistant imports. Sleep data
+sources live in [`providers/`](custom_components/sleep_climate_ctp/providers): each turns its nights into the Oura-shaped
 document the engine reads (`providers/base.py`, `night_document`). A new source needs `sleeps()`, `readiness()` and
 `user_id()`. Run the tests with:
 
@@ -375,9 +375,9 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -c tests_frontend/pytest.ini tests_front
 ## Translations
 
 The setup and settings screens use Home Assistant's translation files
-([`translations/`](custom_components/sleep_climate/translations)): add `<language>.json` next to `en.json`. The words
+([`translations/`](custom_components/sleep_climate_ctp/translations)): add `<language>.json` next to `en.json`. The words
 on the card and in the pop-ups are in one table at the top of
-[`sleep-climate-card.js`](custom_components/sleep_climate/frontend/sleep-climate-card.js): copy its `en` block under
+[`sleep-climate-card.js`](custom_components/sleep_climate_ctp/frontend/sleep-climate-card.js): copy its `en` block under
 your language code and translate the values. Anything not translated falls back to English. The AI note is written in
 Home Assistant's language already.
 

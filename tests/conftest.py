@@ -11,7 +11,7 @@ from homeassistant.components.application_credentials import ClientCredential, a
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from custom_components.sleep_climate.const import DOMAIN
+from custom_components.sleep_climate_ctp.const import DOMAIN
 
 
 @pytest.fixture(autouse=True)
@@ -29,10 +29,10 @@ async def setup_credentials(hass: HomeAssistant) -> None:
 def no_pubmed(request):
     """The study library isn't refreshed from PubMed in tests (test_studies.py mocks PubMed itself)."""
     if "pubmed" in request.keywords:
-        with patch("custom_components.sleep_climate.studies.PAUSE_S", 0):
+        with patch("custom_components.sleep_climate_ctp.studies.PAUSE_S", 0):
             yield
         return
-    with patch("custom_components.sleep_climate.studies.StudyLibrary.async_refresh", AsyncMock()):
+    with patch("custom_components.sleep_climate_ctp.studies.StudyLibrary.async_refresh", AsyncMock()):
         yield
 
 

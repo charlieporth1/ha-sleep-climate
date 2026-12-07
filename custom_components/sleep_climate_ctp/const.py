@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Final
 
-DOMAIN: Final = "sleep_climate"
+DOMAIN: Final = "sleep_climate_ctp"
 
 OAUTH2_AUTHORIZE: Final = "https://cloud.ouraring.com/oauth/authorize"
 # Oura's live token endpoint for apps made in the current developer portal; the older one is kept as a fallback for

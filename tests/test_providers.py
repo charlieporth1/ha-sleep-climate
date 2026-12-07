@@ -6,11 +6,11 @@ from typing import Any
 
 import pytest
 
-from custom_components.sleep_climate.engine import planner, program
-from custom_components.sleep_climate.providers import ProviderAuthError, ProviderError
-from custom_components.sleep_climate.providers.base import AccountNotLinkedError, night_document
-from custom_components.sleep_climate.providers.google_fit import GoogleFitClient
-from custom_components.sleep_climate.providers.google_health import GoogleHealthClient
+from custom_components.sleep_climate_ctp.engine import planner, program
+from custom_components.sleep_climate_ctp.providers import ProviderAuthError, ProviderError
+from custom_components.sleep_climate_ctp.providers.base import AccountNotLinkedError, night_document
+from custom_components.sleep_climate_ctp.providers.google_fit import GoogleFitClient
+from custom_components.sleep_climate_ctp.providers.google_health import GoogleHealthClient
 
 from .conftest import oura_history
 
@@ -249,7 +249,7 @@ async def test_heart_rate_is_only_read_for_the_newest_nights() -> None:
 
 
 async def test_heart_rate_buckets_keep_average_and_lowest() -> None:
-    from custom_components.sleep_climate.providers.base import heart_rate_buckets
+    from custom_components.sleep_climate_ctp.providers.base import heart_rate_buckets
 
     start = t(23, 0, 17)
     raw = [(start + dt.timedelta(seconds=k), 50.0 + (k // 300) % 4) for k in range(3600)]  # 1 reading a second

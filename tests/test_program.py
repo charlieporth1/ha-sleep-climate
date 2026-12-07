@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.sleep_climate.engine import program
+from custom_components.sleep_climate_ctp.engine import program
 
 TZ = ZoneInfo("America/Los_Angeles")
 
@@ -78,7 +78,7 @@ def test_schedule_ends_at_end():
 
 
 def test_learn_suggestions():
-    from custom_components.sleep_climate.engine import learn
+    from custom_components.sleep_climate_ctp.engine import learn
 
     normal = program.preset("warm_air", "°F")
     obs = []
@@ -113,7 +113,7 @@ def test_every_start_begins_with_the_warm_up(name):
 def test_note_names_the_program_it_compares_with() -> None:
     import datetime as dt
 
-    from custom_components.sleep_climate.summary import prompt
+    from custom_components.sleep_climate_ctp.summary import prompt
 
     start = dt.datetime(2026, 11, 18, 22, 0, tzinfo=dt.UTC)
     run = {"schedule": program.schedule(program.preset("warm_air", "°F"), start, start + dt.timedelta(hours=8)),

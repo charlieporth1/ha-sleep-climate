@@ -1,5 +1,5 @@
 {
-  "domain": "sleep_climate",
+  "domain": "sleep_climate_ctp",
   "name": "Sleep Climate",
   "after_dependencies": [
     "frontend",
@@ -18,5 +18,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/papptronix/ha-sleep-climate/issues",
   "requirements": [],
-  "version": "0.7.0"
+  "version": "0.8.0"
 }

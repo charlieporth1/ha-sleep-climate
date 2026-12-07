@@ -4,6 +4,23 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.8.0 (2026-12-07): integration id renamed to `sleep_climate_ctp`
+
+So this fork can be installed next to the original Sleep Climate without clashing.
+
+- **Domain** `sleep_climate` → `sleep_climate_ctp`: folder `custom_components/sleep_climate_ctp`, `manifest.json`,
+  `const.DOMAIN`. Everything built from `DOMAIN` follows: services (`sleep_climate_ctp.adjust`, `.back_to_plan`),
+  events (`sleep_climate_ctp_started` / `_finished` / `_note`), the card's websocket command
+  (`sleep_climate_ctp/card`), the card's URL and the storage files (`.storage/sleep_climate_ctp.*`).
+- **Card** renamed to `custom:sleep-climate-ctp-card`, and its controls event to `sleep_climate_ctp_controls`. Two
+  copies can't register the same element name, so the old name would have clashed with the original integration.
+- **Unchanged:** the display name, and entity ids (`switch.sleep_climate_<name>_night_program`). Entity ids come from
+  the device name, not the domain.
+- **Breaking for existing installs:** an entry made under `sleep_climate` doesn't load under the new id. Either set it
+  up again, or (as on the deployment server) move the entry, its application credential, entity and device registry
+  entries, and its `.storage/sleep_climate.*` files to the new id while Home Assistant is stopped.
+- Tests and README updated; 108 passed, ruff clean. The browser tests in `tests_frontend/` were updated but not run.
+
 ## 0.7.0 follow-up (2026-12-06, evening): heart rate froze Home Assistant at setup
 
 Found when the first real Google Health account was set up on the deployment server.
