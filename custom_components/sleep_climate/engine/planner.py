@@ -1,7 +1,8 @@
 """Tonight's plan: the sleeper's normal program, adjusted from their recent Oura nights.
 
-Pure Python (no Home Assistant imports). Input: Oura API v2 `sleep` and `daily_readiness` documents and a profile;
-output: tonight's steps, the reasons for each change (with the studies behind them), and how the morning ends.
+Pure Python (no Home Assistant imports). Input: Oura API v2 `sleep` and `daily_readiness` documents (Google Health
+and Google Fit nights are turned into the same shape, providers/base.py) and a profile; output: tonight's steps, the
+reasons for each change (with the studies behind them), and how the morning ends.
 
 Each night, against the sleeper's own baseline (median and robust spread of their last 60 nights), a few small,
 capped changes are made. Each rule was checked on 1,400 past Oura nights of two sleepers (replayed before any
@@ -29,6 +30,9 @@ temperature, low HRV, little deep sleep together when ill) would otherwise tripl
 
 Left out after that check: slow-to-fall-asleep (didn't carry over), waking early for good (the nights after weren't
 more broken; it peaks in spring, i.e. light), and warming for cool skin (cool-skin nights were the best ones).
+
+Nights that only know asleep / awake (staged=False: some Google nights) count for wake times, latency and late
+waking, but not for the rules about deep sleep and REM (their sleep isn't split into stages).
 
 Every night phase stays within 6 °F (3.5 °C) of normal and within the device's limits; fan (if any) within the
 profile's night range; the warm-up and wake phases are never changed.
@@ -68,23 +72,25 @@ def refs_for(science: str) -> list[dict[str, str]]:
 
 # ---------- Oura nights ----------
 def night_metrics(s: dict[str, Any]) -> dict[str, Any]:
-    """One Oura `sleep` document -> the numbers the rules use."""
+    """One (Oura-shaped) `sleep` document -> the numbers the rules use."""
     start = dt.datetime.fromisoformat(s["bedtime_start"])
     end = dt.datetime.fromisoformat(s["bedtime_end"])
     ph = s.get("sleep_phase_5_min") or ""
     asleep = [i for i, c in enumerate(ph) if c in "123"]
+    staged = s.get("staged") is not False  # Oura's nights don't say: they're always staged
     late_awake = 0
     if asleep:
         onset, last = asleep[0], asleep[-1]
         late_awake = 5 * sum(1 for c in ph[onset + 36:last + 1] if c == "4")  # after the first 3 h asleep
     return {
         "day": s["day"], "start": start, "end": end,
-        "latency": (s.get("latency") or 0) / 60, "deep": (s.get("deep_sleep_duration") or 0) / 60,
-        "rem": (s.get("rem_sleep_duration") or 0) / 60, "awake": (s.get("awake_time") or 0) / 60,
+        "latency": (s.get("latency") or 0) / 60,
+        "deep": (s.get("deep_sleep_duration") or 0) / 60 if staged else None,
+        "rem": (s.get("rem_sleep_duration") or 0) / 60 if staged else None, "awake": (s.get("awake_time") or 0) / 60,
         "total": (s.get("total_sleep_duration") or 0) / 60, "efficiency": s.get("efficiency"),
         "hr": s.get("average_heart_rate"), "lowest_hr": s.get("lowest_heart_rate"), "hrv": s.get("average_hrv"),
         "late_awake": late_awake, "end_min": end.hour * 60 + end.minute,
-        "weekend": dt.date.fromisoformat(s["day"]).weekday() >= 5, "phases": ph,
+        "weekend": dt.date.fromisoformat(s["day"]).weekday() >= 5, "phases": ph, "staged": staged,
     }
 
 
@@ -127,7 +133,7 @@ def sleep_target(nights: list[dict[str, Any]]) -> tuple[int, str]:
     """The first of 7 h, 7 h 30, 8 h after sleep onset at which these nights show deep sleep under 10% and REM under
     25% (10+ nights reaching it). Returns (minutes, reason)."""
     rows = []
-    for n in nights[-BASELINE_NIGHTS:]:
+    for n in [n for n in nights if n.get("staged", True)][-BASELINE_NIGHTS:]:
         ph = n["phases"]
         asleep = [k for k, c in enumerate(ph) if c in "123"]
         if asleep:
@@ -138,15 +144,15 @@ def sleep_target(nights: list[dict[str, Any]]) -> tuple[int, str]:
             continue
         deep, rem = st.count("1") / len(st), st.count("3") / len(st)
         if deep < 0.10 and rem < 0.25:
-            return mins, (f"On your Oura nights, {mins // 60} h {mins % 60:02d} min after falling asleep you're rarely in "
+            return mins, (f"On your nights, {mins // 60} h {mins % 60:02d} min after falling asleep you're rarely in "
                           f"deep sleep ({deep:.0%}) or REM ({rem:.0%}): mostly light sleep, the easiest to wake from.")
-    return SLEEP_TARGET_DEFAULT, "Not enough Oura nights yet to tune it: 7 h 30 min is the default."
+    return SLEEP_TARGET_DEFAULT, "Not enough staged nights yet to tune it: 7 h 30 min is the default."
 
 
 def deep_window(nights: list[dict[str, Any]]) -> float | None:
     """Minutes after sleep onset by which these nights have had DEEP_SHARE of their deep sleep (median, 10+ nights)."""
     v = []
-    for n in nights[-BASELINE_NIGHTS:]:
+    for n in [n for n in nights if n.get("staged", True)][-BASELINE_NIGHTS:]:
         ph = n["phases"]
         asleep = [k for k, c in enumerate(ph) if c in "123"]
         seg = ph[asleep[0]:] if asleep else ""
@@ -180,7 +186,7 @@ def best_wake(nights: list[dict[str, Any]], windows: dict[str, tuple[str, str]],
     result: dict[str, Any] = {}
     for kind, (a, b) in windows.items():
         lo, hi = _hm(a), _hm(b)
-        pool = [n for n in nights if n["end"].hour < 13 and at(n, lo) in ("1", "2", "3")
+        pool = [n for n in nights if n.get("staged", True) and n["end"].hour < 13 and at(n, lo) in ("1", "2", "3")
                 and (kind == "weekday" or n["weekend"])]
         rows = []
         for m in range(lo, hi - burst + 1, 5):
@@ -206,7 +212,7 @@ def wake_change(kind: str, end: str, burst_at: int, wf: dict[str, Any]) -> dict[
     day = "Weekday" if kind == "weekday" else "Weekend"
     return {"steps": ["prewake", "wake"], "temp": 0, "fan": 0, "minutes": 0,
             "short": f"{day}: wakes you at {ampm(burst_at)}, off at {ampm(off)}",
-            "why": (f"Of your Oura mornings still asleep at {ampm(burst_at)} ({wf['nights']}), you were in light sleep "
+            "why": (f"Of your mornings still asleep at {ampm(burst_at)} ({wf['nights']}), you were in light sleep "
                     f"{wf['light_pct']}% of the time, deep sleep {wf['deep_pct']}%, REM {wf['rem_pct']}%: the best moment "
                     f"in your {wf['window'][0]}-{wf['window'][1]} window to be woken. The warm burst starts then; off at "
                     f"{ampm(off)}."),
@@ -313,10 +319,11 @@ def plan(nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], pro
     # ----- baseline -----
     lat_med, lat_sd = stats([n["latency"] for n in base])
     late_med, late_sd = stats([n["late_awake"] for n in base])
-    deep_med, deep_sd = stats([n["deep"] for n in base])
+    deep_med, deep_sd = stats([n["deep"] for n in base if n.get("staged", True)])
     if last:
         facts.update({"last_night": last["day"], "latency": round(last["latency"]), "late_awake": last["late_awake"],
-                      "deep": round(last["deep"]), "woke": ampm(last["end_min"]), "hr": last["hr"], "hrv": last["hrv"]})
+                      "deep": None if last["deep"] is None else round(last["deep"]), "woke": ampm(last["end_min"]),
+                      "hr": last["hr"], "hrv": last["hrv"]})
     facts.update({"usual_latency": lat_med and round(lat_med), "usual_late_awake": late_med and round(late_med),
                   "usual_deep": deep_med and round(deep_med), "baseline_nights": len(base)})
 
@@ -347,7 +354,7 @@ def plan(nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], pro
         warm_skin = dev is None or dev >= WARM_SKIN_C
         warm_room = room_f is not None and room_f > ROOM_BAND_F[1]
         if warm_skin or warm_room:
-            facts["late_held"] = ("no skin temperature from Oura" if dev is None else
+            facts["late_held"] = ("no skin temperature from your tracker" if dev is None else
                                   f"skin {dev:+.1f} °C over baseline" if warm_skin else "warm bedroom")
         else:
             change(["late"], dtemp_f=bump, dfan=-5,
@@ -361,8 +368,9 @@ def plan(nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], pro
                    short=f"Late night +{fmt(bump)}: restless late last night", topics=["late"])
 
     # early: little deep sleep.
-    if deep_med is not None and recent:
-        m = statistics.mean([n["deep"] for n in recent])
+    staged_recent = [n for n in recent if n.get("staged", True)]
+    if deep_med is not None and staged_recent:
+        m = statistics.mean([n["deep"] for n in staged_recent])
         if m < deep_med - deep_sd:
             change(["early"], dtemp_f=-2, dfan=5,
                    why=f"Less deep sleep lately ({m:.0f} min, usually {deep_med:.0f}): deep-sleep hours {fmt(2)} cooler"
@@ -396,7 +404,7 @@ def plan(nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], pro
     low = [n for n, v in (("HRV balance", contrib.get("hrv_balance")),
                           ("resting heart rate", contrib.get("resting_heart_rate"))) if v is not None and v < 60]
     if low:
-        change(["early"], dtemp_f=-1, why=f"Oura flags your {' and '.join(low)}: deep-sleep hours {fmt(1)} cooler.",
+        change(["early"], dtemp_f=-1, why=f"Your tracker flags your {' and '.join(low)}: deep-sleep hours {fmt(1)} cooler.",
                science="Heat raises the night-time heart rate (Okamoto-Mizuno 2012).",
                short=f"Deep-sleep hours −{fmt(1)}: low {' and '.join(low).replace('HRV balance', 'HRV')}",
                topics=["strain"])
@@ -479,7 +487,7 @@ def plan(nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], pro
             changes.append({
                 "steps": ["early", "late"], "temp": 0, "fan": 0, "minutes": mins - old,
                 "why": (f"The deep-sleep hours run {mins // 60} h {mins % 60:02d} min instead of {old // 60} h"
-                        f"{f' {old % 60:02d} min' if old % 60 else ''}: on your Oura nights three quarters of your deep "
+                        f"{f' {old % 60:02d} min' if old % 60 else ''}: on your nights three quarters of your deep "
                         f"sleep is done about {int(d75) // 60} h {int(d75) % 60:02d} min after you fall asleep."),
                 "science": science, "refs": refs_for(science), "topics": ["timing"],
                 "short": f"Deep-sleep hours {'shorter' if mins < old else 'longer'}: fits when your deep sleep happens"})

@@ -86,7 +86,7 @@ def screens(browser) -> list[bytes]:
     midnight = dt.datetime(2026, 11, 28, 1, 0, tzinfo=T.TZ)  # the deep-sleep hours
     bed = dict(T.BED, attributes=dict(T.BED["attributes"], temperature=80, current_temperature=80.5))
 
-    # 1. The card on a dashboard: tonight (adjusted from last night's Oura data) against your biorhythm, and why
+    # 1. The card on a dashboard: tonight (adjusted from last night's sleep data) against your biorhythm, and why
     ctx, pg = page(at=midnight, behind=CARD_ONLY)
     T.setup(pg, card={"controls": False}, states={**T.states(on=True), "climate.bed": bed},
             data=T.card_data(started=start.isoformat(), program_source="mine", summary="Late night +2°",

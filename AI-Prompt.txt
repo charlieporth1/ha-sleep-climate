@@ -1,0 +1,30 @@
+Can you make this project work with Google Fit or Google Health based on the users choosing instead of Oura Ring?
+Make it in this dir.
+I also want you to write a README.md and a AI-Changelog.md in this dir
+you should deploy on max-ubuntu-server to test
+Prompt me for max-ubuntu-servers creds if you don't have them
+max-ubuntu-server is accable via tailscale
+I also want you to give credit to the orignal auther in the readme.md
+
+
+
+# Secondary
+
+feel free to try and fix this using claude for chrome and the google account <gmail>
+
+can you set it up for me, use the gmail <gmail>, fix any error with the setup process  
+
+fix the tab freezing issue.
+
+I want you to it the app up with the gmail <gmail>
+
+ did you login to the gmail and complete the setup processes?
+
+does the inergation only work on <primay user> side for now?
+
+pubish git resullts and comments  
+
+
+## 
+# agy   --dangerously-skip-permissions
+# claude --resume 70f503e0-1d38-47cf-9c9a-937a6ea5b7d0

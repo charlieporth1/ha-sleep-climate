@@ -1,4 +1,5 @@
-"""Setup: sign in to Oura, then pick the bed device and how mornings end. Options: the program and limits."""
+"""Setup: pick where the nights come from (Oura, Google Health or Google Fit) and sign in to it, then pick the bed
+device and how mornings end. Options: the program and limits."""
 from __future__ import annotations
 
 import logging
@@ -48,13 +49,22 @@ from .const import (
     CONF_TEMP_MIN,
     DEFAULT_FAN_RANGE,
     DEFAULT_LENGTH,
+    CONF_PROVIDER,
     DOMAIN,
-    OAUTH2_SCOPES,
+    PROVIDER_OURA,
     RULES,
 )
 from .devices import device_for, preferred_hvac_mode
 from .engine import program
-from .oura import OuraClient, OuraError
+from .providers import (
+    PROVIDERS as SLEEP_PROVIDERS,
+    AccountNotLinkedError,
+    ProviderError,
+    client_for,
+    is_google,
+    provider_name,
+    scopes_for,
+)
 
 KINDS = ("weekday", "weekend")
 DEFAULT_TIMES = {"weekday": ("06:00", "07:00"), "weekend": ("07:30", "09:00")}
@@ -210,6 +220,7 @@ class OAuth2FlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
         self._oauth: dict[str, Any] = {}
         self._title = ""
         self._options: dict[str, Any] = {}
+        self._provider = PROVIDER_OURA
 
     @property
     def logger(self) -> logging.Logger:
@@ -217,14 +228,55 @@ class OAuth2FlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
 
     @property
     def extra_authorize_data(self) -> dict[str, Any]:
-        return {"scope": " ".join(OAUTH2_SCOPES)}
+        data = {"scope": " ".join(scopes_for(self._provider))}
+        if is_google(self._provider):
+            # Google hands out a refresh token only for offline access with the consent page shown: without one the
+            # sign-in would end within the hour.
+            data.update({"access_type": "offline", "prompt": "consent"})
+        return data
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Where this sleeper's nights come from: Oura, Google Health or Google Fit."""
+        if self.source == "reauth":  # signing in again: the provider the sleeper already has
+            return await self.async_step_pick_implementation()
+        if user_input is not None:
+            self._provider = user_input[CONF_PROVIDER]
+            return await self.async_step_pick_implementation()
+        return self.async_show_form(step_id="user", data_schema=vol.Schema({
+            vol.Required(CONF_PROVIDER, default=PROVIDER_OURA): SelectSelector(SelectSelectorConfig(
+                options=list(SLEEP_PROVIDERS), translation_key="provider", mode=SelectSelectorMode.LIST)),
+        }))
+
+    async def async_step_pick_implementation(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The sign-in (application credential) to use: only the picked provider's. A Google credential (client id
+        ending in .apps.googleusercontent.com) serves Google Health and Google Fit; any other is an Oura one."""
+        if user_input is not None:
+            return await super().async_step_pick_implementation(user_input)
+        every = await config_entry_oauth2_flow.async_get_implementations(self.hass, DOMAIN)
+        if not every:  # none at all: Home Assistant's own "add application credentials" prompt
+            return await super().async_step_pick_implementation()
+        google = is_google(self._provider)
+        mine = {k: v for k, v in every.items() if bool(getattr(v, "google", False)) == google}
+        if not mine:
+            return self.async_abort(reason="google_credentials" if google else "oura_credentials")
+        if len(mine) == 1:
+            self.flow_impl = next(iter(mine.values()))
+            return await self.async_step_auth()
+        return self.async_show_form(step_id="pick_implementation", data_schema=vol.Schema({
+            vol.Required("implementation", default=next(iter(mine))): vol.In({k: v.name for k, v in mine.items()}),
+        }))
 
     async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
-        """Signed in to Oura: one sleeper per Oura account; then the bed."""
+        """Signed in: one sleeper per account (of the provider); then the bed."""
+        data = {**data, CONF_PROVIDER: self._provider}
+        client = client_for(self.hass, self._provider, _TokenSession(self.hass, data["token"]))
         try:
-            user_id = await OuraClient(_TokenSession(self.hass, data["token"])).user_id()  # type: ignore[arg-type]
-        except (OuraError, ClientError, KeyError):
-            return self.async_abort(reason="cannot_connect")
+            user_id = await client.user_id()
+        except AccountNotLinkedError:
+            return self.async_abort(reason="account_not_linked")
+        except (ProviderError, ClientError, KeyError):
+            return self.async_abort(reason="cannot_connect",
+                                    description_placeholders={"provider": provider_name(self._provider)})
         await self.async_set_unique_id(user_id)
         if self.source == "reauth":
             self._abort_if_unique_id_mismatch(reason="wrong_account")
@@ -289,11 +341,13 @@ class OAuth2FlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
             description_placeholders={"name": self._title})
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        self._provider = entry_data.get(CONF_PROVIDER) or PROVIDER_OURA
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is None:
-            return self.async_show_form(step_id="reauth_confirm")
+            return self.async_show_form(step_id="reauth_confirm",
+                                        description_placeholders={"provider": provider_name(self._provider)})
         return await self.async_step_user()
 
     @staticmethod
@@ -352,8 +406,8 @@ class OptionsFlow(OptionsFlow_):
 
     async def async_step_program(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """The night program, one choice: the recommended program (from the studies), your own biorhythm (the next
-        page), or the AI biorhythm (a whole night designed by the AI from your Oura data; offered once an AI task is
-        set up). The first two are fine-tuned each night from Oura; the program in use is the AI's fallback."""
+        page), or the AI biorhythm (a whole night designed by the AI from your sleep data; offered once an AI task is
+        set up). The first two are fine-tuned each night from the sleep data; the program in use is the AI's fallback."""
         o = self._o
         ai_tasks = sorted(self.hass.states.async_entity_ids("ai_task"))
         if user_input is not None:
@@ -384,11 +438,13 @@ class OptionsFlow(OptionsFlow_):
                 "AI task (OpenAI, Anthropic, Google Gemini, Ollama, ...) under Settings > Devices & services.")})
 
     async def async_step_ai_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Turning the AI biorhythm on: say plainly that the sleeper's Oura data goes to the AI provider, which one,
+        """Turning the AI biorhythm on: say plainly that the sleeper's sleep data goes to the AI provider, which one,
         and what exactly; on only after a yes."""
         return self.async_show_menu(step_id="ai_confirm", menu_options=["ai_on", "init"],
                                     description_placeholders={"provider": _provider(self.hass, self._ai_task),
-                                                              "name": self.config_entry.title})
+                                                              "name": self.config_entry.title,
+                                                              "source": provider_name(
+                                                                  self.config_entry.data.get(CONF_PROVIDER))})
 
     async def async_step_ai_on(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return await self._save("Night program (AI biorhythm)", **{CONF_AI_PROGRAM: True, CONF_AI_TASK: self._ai_task})

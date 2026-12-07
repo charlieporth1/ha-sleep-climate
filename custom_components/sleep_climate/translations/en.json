@@ -1,15 +1,22 @@
 {
   "application_credentials": {
-    "description": "Create an application at [Oura's developer portal]({developer_url}) and set its redirect URI to `{redirect_url}`. Then enter its client ID and client secret here."
+    "description": "One credential per sign-in. **Oura**: create an application at [Oura's developer portal]({developer_url}). **Google Health or Google Fit**: create an OAuth client (type *Web application*) in [Google Cloud]({google_console_url}), with the Google Health API (or the Fitness API) enabled in that project. Either way, set its redirect URI to `{redirect_url}`, then enter its client ID and client secret here. A Google client ID ends in `.apps.googleusercontent.com`; that's how Sleep Climate tells the two apart."
   },
   "config": {
     "step": {
+      "user": {
+        "title": "Where your nights come from",
+        "description": "Pick the service that has your sleep data. Sleep Climate reads your nights from it every 30 minutes to fine-tune tonight's program.\n- **Oura**: an Oura ring.\n- **Google Health**: a Fitbit or Pixel Watch (sleep stages, skin temperature and HRV).\n- **Google Fit**: Google Fit's older cloud API. Google stopped new sign-ups in 2024 and supports it only until the end of 2026: pick Google Health if you can.",
+        "data": {
+          "provider": "Sleep data from"
+        }
+      },
       "pick_implementation": {
-        "title": "Pick the Oura login"
+        "title": "Pick the sign-in"
       },
       "bed": {
         "title": "The bed",
-        "description": "Whose side of the bed this is, the device that heats or cools it, and when mornings end.\n\nNight program: **Recommended** is a program built from sleep research for your kind of bed, ready now. Choose **My own** to enter what your bed usually runs. You can change it, or switch to the AI biorhythm, any time in the settings.\n\nMorning rules: **best** = the time in the window that most often finds you in light sleep (from your Oura history); **usual** = your usual Oura wake time; **sleep_target** = enough sleep that your nights show little deep sleep and REM, kept in the window; **fixed** = always the latest time.",
+        "description": "Whose side of the bed this is, the device that heats or cools it, and when mornings end.\n\nNight program: **Recommended** is a program built from sleep research for your kind of bed, ready now. Choose **My own** to enter what your bed usually runs. You can change it, or switch to the AI biorhythm, any time in the settings.\n\nMorning rules: **best** = the time in the window that most often finds you in light sleep (from your sleep history); **usual** = your usual wake time; **sleep_target** = enough sleep that your nights show little deep sleep and REM, kept in the window; **fixed** = always the latest time.",
         "data": {
           "name": "Name",
           "climate_entity": "Bed heater or cooler",
@@ -23,12 +30,12 @@
         }
       },
       "reauth_confirm": {
-        "title": "Sign in to Oura again",
-        "description": "The Oura sign-in has expired or was revoked."
+        "title": "Sign in to {provider} again",
+        "description": "The {provider} sign-in has expired or was revoked."
       },
       "program": {
         "title": "{name}'s biorhythm",
-        "description": "Enter what your bed runs on an ordinary night, without any changes: your own routine (if your bed's app has a saved program, such as a biorhythm or a schedule, copy its steps). Each night Sleep Climate makes a few small, capped changes from this, based on your Oura data.\n\nSet a phase to 0 minutes to skip it.",
+        "description": "Enter what your bed runs on an ordinary night, without any changes: your own routine (if your bed's app has a saved program, such as a biorhythm or a schedule, copy its steps). Each night Sleep Climate makes a few small, capped changes from this, based on your sleep data.\n\nSet a phase to 0 minutes to skip it.",
         "sections": {
           "warmup": {
             "name": "1 · Warm-up",
@@ -91,17 +98,21 @@
       "program": "The program doesn't add up: check each phase's temperature, fan and minutes."
     },
     "abort": {
-      "already_configured": "This Oura account already has a bed set up.",
-      "cannot_connect": "Couldn't reach Oura.",
-      "wrong_account": "That's a different Oura account.",
+      "already_configured": "This account already has a bed set up.",
+      "cannot_connect": "Couldn't reach {provider}.",
+      "wrong_account": "That's a different account from the one this bed was set up with.",
       "reauth_successful": "Signed in again.",
-      "missing_configuration": "Add your Oura application credentials first.",
-      "authorize_url_timeout": "Timed out waiting for Oura's sign-in page.",
-      "oauth_error": "Oura's sign-in returned an error.",
-      "oauth_failed": "Couldn't get a token from Oura.",
-      "oauth_timeout": "Timed out getting a token from Oura.",
-      "oauth_unauthorized": "Oura refused the sign-in.",
-      "user_rejected_authorize": "The Oura sign-in was cancelled."
+      "missing_configuration": "Add application credentials for Sleep Climate first.",
+      "authorize_url_timeout": "Timed out waiting for the sign-in page.",
+      "oauth_error": "The sign-in returned an error.",
+      "oauth_failed": "Couldn't get a sign-in token.",
+      "oauth_timeout": "Timed out getting a sign-in token.",
+      "oauth_unauthorized": "The sign-in was refused.",
+      "user_rejected_authorize": "The sign-in was cancelled.",
+      "missing_credentials": "Add application credentials for Sleep Climate first.",
+      "oura_credentials": "There's no Oura sign-in yet. Add an application credential with your Oura app's client ID and secret (Settings > Devices & services > ⋮ > Application credentials), then try again.",
+      "google_credentials": "There's no Google sign-in yet. Add an application credential with your Google Cloud OAuth client's ID (ending in .apps.googleusercontent.com) and secret (Settings > Devices & services > ⋮ > Application credentials), then try again.",
+      "account_not_linked": "Your Google account isn't linked to Google Health yet. Open the Google Health (Fitbit) app on your phone, finish its setup with this Google account, then try again."
     },
     "create_entry": {
       "default": "Set up. Add a tile for the Night program switch to a dashboard (tap action: toggle; hold action: none). Tap it at bedtime to start tonight's program and see it in a pop-up; press and hold it for the bed's controls."
@@ -121,14 +132,14 @@
       },
       "program": {
         "title": "{name}'s night program",
-        "description": "Choose how your nights are set. The first two are fine-tuned each night with a few small, capped changes from your Oura data.\n- Recommended: a program built from the sleep studies in the library, for your kind of bed.\n- Your biorhythm: what your bed runs on an ordinary night (next page).\n- AI biorhythm: a fully custom night designed by AI each day from your Oura data and the studies, inside your limits, marked with an AI badge. It sends your last 14 nights' Oura numbers and sleep stages to your AI provider (Oura's API terms restrict giving Oura data to AI models). Your current program is its fallback and what it's compared with.{ai_state}",
+        "description": "Choose how your nights are set. The first two are fine-tuned each night with a few small, capped changes from your sleep data.\n- Recommended: a program built from the sleep studies in the library, for your kind of bed.\n- Your biorhythm: what your bed runs on an ordinary night (next page).\n- AI biorhythm: a fully custom night designed by AI each day from your sleep data and the studies, inside your limits, marked with an AI badge. It sends your last 14 nights' numbers and sleep stages to your AI provider (Oura's API terms restrict giving Oura data to AI models; check your provider's terms). Your current program is its fallback and what it's compared with.{ai_state}",
         "data": {
           "source": "Night program"
         }
       },
       "mornings": {
         "title": "Mornings",
-        "description": "Morning rules: **best** = the time in the window that most often finds you in light sleep (from your Oura history); **usual** = your usual Oura wake time; **sleep_target** = enough sleep that your nights show little deep sleep and REM, kept in the window; **fixed** = always the latest time.",
+        "description": "Morning rules: **best** = the time in the window that most often finds you in light sleep (from your sleep history); **usual** = your usual wake time; **sleep_target** = enough sleep that your nights show little deep sleep and REM, kept in the window; **fixed** = always the latest time.",
         "data": {
           "weekday_rule": "Weekday mornings",
           "weekday_earliest": "Weekday window: earliest",
@@ -165,7 +176,7 @@
       },
       "biorhythm": {
         "title": "{name}'s biorhythm",
-        "description": "What your bed runs on an ordinary night, without any changes (if your bed's app has a saved program, such as a biorhythm or a schedule, copy its steps). Each night Sleep Climate makes a few small, capped changes from this, based on your Oura data.\n\nSet a phase to 0 minutes to skip it.",
+        "description": "What your bed runs on an ordinary night, without any changes (if your bed's app has a saved program, such as a biorhythm or a schedule, copy its steps). Each night Sleep Climate makes a few small, capped changes from this, based on your sleep data.\n\nSet a phase to 0 minutes to skip it.",
         "sections": {
           "warmup": {
             "name": "1 · Warm-up",
@@ -224,7 +235,7 @@
       },
       "ai_confirm": {
         "title": "Send {name}'s sleep data to {provider}?",
-        "description": "⚠️ The AI biorhythm sends {name}'s sleep data to **{provider}** every day, so it can design the night:\n- the last 14 nights from Oura: bed and wake times, time to fall asleep, deep sleep, REM, time awake, efficiency, heart rate, HRV and body temperature;\n- the newest 3 nights' sleep stages, 5 minutes at a time;\n- the name you entered, your program, your limits and the bedroom temperature.",
+        "description": "⚠️ The AI biorhythm sends {name}'s sleep data to **{provider}** every day, so it can design the night:\n- the last 14 nights from {source}: bed and wake times, time to fall asleep, deep sleep, REM, time awake, efficiency, heart rate, HRV and body temperature;\n- the newest 3 nights' sleep stages, 5 minutes at a time;\n- the name you entered, your program, your limits and the bedroom temperature.",
         "menu_options": {
           "ai_on": "Yes, send it and turn on the AI biorhythm",
           "init": "Cancel"
@@ -257,13 +268,20 @@
       "options": {
         "recommended": "Recommended, from sleep research",
         "mine": "Your biorhythm (enter it next)",
-        "ai": "AI biorhythm: a fully custom night from your Oura data"
+        "ai": "AI biorhythm: a fully custom night from your sleep data"
       }
     },
     "start_program": {
       "options": {
         "recommended": "Recommended, from sleep research (change it any time)",
         "mine": "My own: I'll enter my bed's usual program next"
+      }
+    },
+    "provider": {
+      "options": {
+        "oura": "Oura ring",
+        "google_health": "Google Health (Fitbit, Pixel Watch)",
+        "google_fit": "Google Fit (retired by Google at the end of 2026)"
       }
     }
   },
@@ -334,7 +352,7 @@
         "step": {
           "confirm": {
             "title": "Make the {phase} {to}{unit}?",
-            "description": "On {nights} of the last {of} nights you set the {phase} {direction} than planned. Make {to}{unit} your normal {phase} instead of {from}{unit}? Tonight's plan still adjusts it from your Oura data. You can change it back under Configure → Normal program."
+            "description": "On {nights} of the last {of} nights you set the {phase} {direction} than planned. Make {to}{unit} your normal {phase} instead of {from}{unit}? Tonight's plan still adjusts it from your sleep data. You can change it back under Configure → Normal program."
           }
         }
       }

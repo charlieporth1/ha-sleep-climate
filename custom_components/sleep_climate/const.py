@@ -13,7 +13,30 @@ OAUTH2_TOKEN_LEGACY: Final = "https://api.ouraring.com/oauth/token"
 OAUTH2_SCOPES: Final = ["personal", "daily"]
 OURA_API: Final = "https://api.ouraring.com/v2/usercollection/"
 
-# Options (one config entry = one sleeper: their Oura account and their side of the bed)
+# Where the nights come from, picked at setup (entry data). Entries from before there was a choice are Oura.
+CONF_PROVIDER: Final = "provider"
+PROVIDER_OURA: Final = "oura"
+PROVIDER_GOOGLE_HEALTH: Final = "google_health"
+PROVIDER_GOOGLE_FIT: Final = "google_fit"
+
+# Google sign-in (Google Health and Google Fit): one OAuth client in a Google Cloud project.
+GOOGLE_AUTHORIZE: Final = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN: Final = "https://oauth2.googleapis.com/token"
+GOOGLE_CLIENT_SUFFIX: Final = ".apps.googleusercontent.com"  # every Google OAuth client id ends with this
+GOOGLE_HEALTH_API: Final = "https://health.googleapis.com/v4/users/me/"
+GOOGLE_HEALTH_SCOPES: Final = [
+    "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+    "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+]
+GOOGLE_FIT_API: Final = "https://www.googleapis.com/fitness/v1/users/me/"
+GOOGLE_FIT_SCOPES: Final = [
+    "openid",  # the account id (Fit has no account endpoint of its own)
+    "https://www.googleapis.com/auth/fitness.sleep.read",
+    "https://www.googleapis.com/auth/fitness.heart_rate.read",
+]
+GOOGLE_USERINFO: Final = "https://openidconnect.googleapis.com/v1/userinfo"
+
+# Options (one config entry = one sleeper: their sleep-tracker account and their side of the bed)
 CONF_NAME: Final = "name"
 CONF_CLIMATE: Final = "climate_entity"
 CONF_PRESET: Final = "preset"

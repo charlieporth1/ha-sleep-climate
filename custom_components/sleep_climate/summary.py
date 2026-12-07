@@ -27,7 +27,7 @@ two studies, three at most, and only for something the study's finding says; don
 {shape}Tonight (step: from-to, temperature, fan; {base} in brackets):
 {steps}
 Tonight ends at {end}; {base} would end at {normal_end}.
-Reasons for tonight's changes, from {name}'s Oura ring:
+Reasons for tonight's changes, from {name}'s sleep tracker:
 {reasons}
 {studies}"""
 
@@ -48,8 +48,8 @@ def prompt(name: str, run: dict[str, Any], unit: str, language: str) -> str:
                      f"[{normal}{unit}{nfan}]")
     normal_end = run["normal_schedule"][-1]["end"] if run.get("normal_schedule") else run["end"]
     reasons = [f"- {c.get('why') or c.get('short')}" for c in run.get("changes") or []]
-    if not run.get("plan_used"):  # a lie-in is still said (it's about the start time, not the Oura data)
-        reasons = [f"- none: no recent Oura data, so {base} runs as it is"] + [
+    if not run.get("plan_used"):  # a lie-in is still said (it's about the start time, not the sleep data)
+        reasons = [f"- none: no recent sleep data, so {base} runs as it is"] + [
             f"- {c['why']}" for c in run.get("changes") or [] if c.get("key") == "lie_in"]
     found = run.get("studies") or []
     cited = (("Studies (number, who, what kind, what it found):\n" + prompt_lines(found)) if found

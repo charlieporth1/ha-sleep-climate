@@ -19,7 +19,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddC
 
 
 class PlanSensor(SleepClimateEntity, SensorEntity):
-    """Tonight's plan, from the latest Oura data: a short summary; the steps, changes and reasons as attributes."""
+    """Tonight's plan, from the latest sleep data: a short summary; the steps, changes and reasons as attributes."""
 
     _unrecorded_attributes = BIG
 

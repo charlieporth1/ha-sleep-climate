@@ -1,5 +1,5 @@
 """AI-designed nights (the "AI program" option): instead of the sleeper's own program adjusted by the nightly rules,
-the AI designs the whole night (the six phases' temperatures, fan speeds and lengths) from their recent Oura nights
+the AI designs the whole night (the six phases' temperatures, fan speeds and lengths) from their recent sleep-tracker nights
 and the study library, and says why.
 
 Pure Python (no Home Assistant imports). `prompt` writes the request; `parse` checks the answer and makes it safe:
@@ -26,8 +26,8 @@ MINUTES = {          # each phase's allowed length (late fills the rest of the n
 }
 STUDY_TOPICS = ("early", "late", "warm_skin", "air", "timing", "wake", "room", "strain", "general")
 
-PROMPT = """You design {name}'s night for a bed climate device ({device}), from their recent Oura ring nights and \
-sleep research. You set the whole night: no fixed program to follow. The night has six phases, in this order:
+PROMPT = """You design {name}'s night for a bed climate device ({device}), from their recent nights measured by \
+{source} and sleep research. You set the whole night: no fixed program to follow. The night has six phases, in this order:
 - warmup: a short burst when they get into bed
 - ease: easing down while they fall asleep
 - early: the deep-sleep hours (most deep sleep comes in the first sleep cycles)
@@ -39,8 +39,8 @@ Limits (stay inside them): temperature {tmin}-{tmax}{unit}{fanlimits}; minutes: 
 60-300, prewake 0-90, wake 0-30.{room}
 For comparison only, the program they set themselves: {normal}
 
-Their nights (newest last; times are local; minutes; HR in bpm; HRV in ms; temp = Oura's body temperature deviation \
-from their normal, in °C):
+Their nights (newest last; times are local; minutes; HR in bpm; HRV in ms; temp = the tracker's skin \
+temperature deviation from their normal, in °C; None = not measured):
 {nights}
 Usual over the last {base_n} nights: {usual}
 The newest nights' sleep stages, one character per 5 minutes from getting into bed (1 deep, 2 light, 3 REM, 4 awake):
@@ -103,7 +103,8 @@ def _step_text(s: dict[str, Any], unit: str) -> str:
 
 
 def prompt(name: str, nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], profile: dict[str, Any],
-           studies: list[dict[str, Any]], language: str, device: str = "heated and cooled air") -> str:
+           studies: list[dict[str, Any]], language: str, device: str = "heated and cooled air",
+           source: str = "their sleep tracker") -> str:
     """The request to the AI. nights: planner.nights_by_day's result (oldest first)."""
     unit = profile.get("unit", "°F")
     has_fan = profile.get("fan_min") is not None
@@ -111,11 +112,12 @@ def prompt(name: str, nights: list[dict[str, Any]], readiness: dict[str, dict[st
     base = nights[-BASELINE:]
     usual = ", ".join(f"{k} {_r(_median([n[k] for n in base]))}" for k in
                       ("latency", "total", "deep", "rem", "awake", "late_awake", "hrv", "lowest_hr")) if base else "-"
-    hyp = "\n".join(f"{n['day']} from {_clock(n['start'])}: {n['phases']}" for n in nights[-HYPNOGRAMS:] if n.get("phases"))
+    hyp = "\n".join(f"{n['day']} from {_clock(n['start'])}: {n['phases']}" for n in nights[-HYPNOGRAMS:]
+                    if n.get("phases") and n.get("staged", True))
     room = profile.get("room_temp")
     tmin, tmax = limits(profile)
     return PROMPT.format(
-        name=name, device=device, unit=unit, language=language,
+        name=name, device=device, source=source, unit=unit, language=language,
         tmin=f"{tmin:g}", tmax=f"{tmax:g}",
         fanlimits=(f"; fan {profile['fan_min']}-{profile['fan_max']}% during the night (warmup and wake may go up "
                    "to 100%)") if has_fan else "; this bed has no fan",

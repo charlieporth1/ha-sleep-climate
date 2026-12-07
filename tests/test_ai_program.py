@@ -190,7 +190,7 @@ async def test_choose_the_ai_biorhythm(hass: HomeAssistant, entry) -> None:  # n
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"source": "ai"})
     # A warning first: whose data, to which provider
     assert result["step_id"] == "ai_confirm" and result["menu_options"] == ["ai_on", "init"]
-    assert result["description_placeholders"] == {"provider": "Claude (Anthropic)", "name": "Alex"}
+    assert result["description_placeholders"] == {"provider": "Claude (Anthropic)", "name": "Alex", "source": "Oura"}
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "init"})  # Cancel
     assert result["step_id"] == "init" and not result["description_placeholders"]["saved"]
     assert not entry.options.get("ai_program")

@@ -19,7 +19,18 @@ from pytest_homeassistant_custom_component.common import (
 )
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.sleep_climate.const import DOMAIN, OAUTH2_AUTHORIZE, OAUTH2_TOKEN, OURA_API
+from yarl import URL
+
+from custom_components.sleep_climate.const import (
+    DOMAIN,
+    GOOGLE_AUTHORIZE,
+    GOOGLE_HEALTH_API,
+    GOOGLE_HEALTH_SCOPES,
+    GOOGLE_TOKEN,
+    OAUTH2_AUTHORIZE,
+    OAUTH2_TOKEN,
+    OURA_API,
+)
 from custom_components.sleep_climate.engine import program
 
 from .conftest import oura_history
@@ -58,6 +69,8 @@ async def test_set_up_with_the_recommended_program(hass: HomeAssistant, hass_cli
     hass.config.units = US_CUSTOMARY_SYSTEM
     hass.states.async_set(BED, "off", {"hvac_modes": ["off", "heat", "cool"], "min_temp": 55, "max_temp": 115})
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] == "form" and result["step_id"] == "user"  # where the nights come from
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider": "oura"})
     state = config_entry_oauth2_flow._encode_jwt(
         hass, {"flow_id": result["flow_id"], "redirect_uri": "https://example.com/auth/external/callback"})
     client = await hass_client_no_auth()
@@ -87,6 +100,8 @@ async def test_sign_in_and_set_up(hass: HomeAssistant, hass_client_no_auth, aioc
     hass.config.units = US_CUSTOMARY_SYSTEM
     fake_bed(hass)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] == "form" and result["step_id"] == "user"  # where the nights come from
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider": "oura"})
     state = config_entry_oauth2_flow._encode_jwt(
         hass, {"flow_id": result["flow_id"], "redirect_uri": "https://example.com/auth/external/callback"})
     assert result["url"].startswith(OAUTH2_AUTHORIZE)
@@ -118,6 +133,87 @@ async def test_sign_in_and_set_up(hass: HomeAssistant, hass_client_no_auth, aioc
     await hass.async_block_till_done()
     plan = hass.states.get("sensor.sleep_climate_alex_tonight_s_plan")
     assert plan is not None and plan.state != "unavailable"
+
+
+GOOGLE_CLIENT = "123-abc.apps.googleusercontent.com"
+
+
+async def _google_credential(hass: HomeAssistant) -> None:
+    from homeassistant.components.application_credentials import ClientCredential, async_import_client_credential
+
+    await async_import_client_credential(hass, DOMAIN, ClientCredential(GOOGLE_CLIENT, "g-secret"), "google_login")
+
+
+def mock_google_health(aioclient_mock: AiohttpClientMocker, identity: dict | None = None, status: int = 200) -> None:
+    aioclient_mock.get(GOOGLE_HEALTH_API + "identity", status=status,
+                       json=identity or {"name": "users/me/identity", "healthUserId": "777"})
+    for path in ("dataTypes/sleep/dataPoints:reconcile", "dataTypes/daily-heart-rate-variability/dataPoints",
+                 "dataTypes/heart-rate/dataPoints", "dataTypes/daily-sleep-temperature-derivations/dataPoints"):
+        aioclient_mock.get(GOOGLE_HEALTH_API + path, json={"dataPoints": [], "nextPageToken": ""})
+
+
+@pytest.mark.usefixtures("current_request_with_host", "setup_credentials")
+async def test_sign_in_with_google_health(hass: HomeAssistant, hass_client_no_auth,
+                                          aioclient_mock: AiohttpClientMocker) -> None:
+    """Google Health picked: only the Google credential is offered (the Oura one is left out), Google's sign-in page
+    with Google Health's read scopes and offline access, and the entry remembers where its nights come from."""
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    fake_bed(hass)
+    await _google_credential(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider": "google_health"})
+    assert result["type"] == "external" and result["url"].startswith(GOOGLE_AUTHORIZE)
+    url = URL(result["url"])
+    assert url.query["client_id"] == GOOGLE_CLIENT
+    assert url.query["scope"].split() == GOOGLE_HEALTH_SCOPES
+    assert url.query["access_type"] == "offline" and url.query["prompt"] == "consent"
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": "https://example.com/auth/external/callback"})
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    aioclient_mock.post(GOOGLE_TOKEN, json={"refresh_token": "r", "access_token": "a", "type": "Bearer",
+                                            "expires_in": 3599})
+    mock_google_health(aioclient_mock)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] == "form" and result["step_id"] == "bed"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {
+        "name": "Robin", "climate_entity": BED, "source": "recommended",
+        "weekday_rule": "usual", "weekday_earliest": "06:00:00", "weekday_latest": "06:45:00",
+        "weekend_rule": "usual", "weekend_earliest": "07:00:00", "weekend_latest": "08:00:00",
+    })
+    assert result["type"] == "create_entry"
+    entry = result["result"]
+    assert entry.unique_id == "google_health-777" and entry.data["provider"] == "google_health"
+    assert entry.data["auth_implementation"] == "google_login"
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.sleep_climate_robin_tonight_s_plan") is not None
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_google_picked_without_a_google_credential(hass: HomeAssistant, setup_credentials) -> None:
+    """Only an Oura credential: picking Google says what to add instead of opening Oura's sign-in."""
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider": "google_fit"})
+    assert result["type"] == "abort" and result["reason"] == "google_credentials"
+
+
+@pytest.mark.usefixtures("current_request_with_host", "setup_credentials")
+async def test_google_health_account_not_linked(hass: HomeAssistant, hass_client_no_auth,
+                                                aioclient_mock: AiohttpClientMocker) -> None:
+    await _google_credential(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider": "google_health"})
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": "https://example.com/auth/external/callback"})
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    aioclient_mock.post(GOOGLE_TOKEN, json={"refresh_token": "r", "access_token": "a", "type": "Bearer",
+                                            "expires_in": 3599})
+    mock_google_health(aioclient_mock, status=400, identity={"error": {
+        "status": "FAILED_PRECONDITION", "details": [{"reason": "ACCOUNT_NOT_LINKED"}]}})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] == "abort" and result["reason"] == "account_not_linked"
 
 
 @pytest.fixture
@@ -617,7 +713,7 @@ async def test_oura_history_saved(hass: HomeAssistant, entry, aioclient_mock: Ai
     assert saved["sleeps"] and set(next(iter(saved["sleeps"].values()))) <= {
         "id", "day", "type", "bedtime_start", "bedtime_end", "sleep_phase_5_min", "latency", "deep_sleep_duration",
         "rem_sleep_duration", "awake_time", "total_sleep_duration", "efficiency", "average_heart_rate",
-        "lowest_heart_rate", "average_hrv"}
+        "lowest_heart_rate", "average_hrv", "staged"}
     n = len(first)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

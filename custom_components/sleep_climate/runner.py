@@ -121,7 +121,7 @@ class NightRunner:
         o = self.entry.options
         length = int(o.get(CONF_LENGTH, DEFAULT_LENGTH))
         normal, source = self.coordinator.base_program()  # with the AI biorhythm on: its fallback
-        # The last plan, if it is fresh: a failed Oura check since (Oura briefly down) doesn't make it unusable.
+        # The last plan, if it is fresh: a failed sleep-data check since (the provider briefly down) doesn't make it unusable.
         plan = self.coordinator.data
         fresh = bool(plan) and (now - dt_util.parse_datetime(plan["computed"])) < dt.timedelta(hours=PLAN_FRESH_HOURS)
         fallback = program.fallback_mornings(o.get(CONF_MORNINGS), length)
@@ -134,7 +134,7 @@ class NightRunner:
             # wake-up) runs the sleeper's usual time in bed; "normal" compares like with like: the same length, so only
             # real differences (temperature, fan) show.
             normal_end = end
-        summary = plan["summary"] if fresh else "Normal (no fresh Oura plan)"
+        summary = plan["summary"] if fresh else "Normal (no fresh sleep-data plan)"
         # The AI program option: the AI's design of the whole night replaces the program and the nightly rules
         # (coordinator.py, engine/ai_program.py); the end time still comes from the mornings.
         ai = self.coordinator.ai_night(now) if self.coordinator.ai_mode else None

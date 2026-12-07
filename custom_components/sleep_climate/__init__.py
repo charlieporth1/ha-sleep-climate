@@ -1,4 +1,5 @@
-"""Sleep Climate: a bed heater or cooler that follows a night program, adjusted each night from your Oura ring."""
+"""Sleep Climate: a bed heater or cooler that follows a night program, adjusted each night from your sleep tracker
+(Oura, Google Health or Google Fit)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,10 +17,10 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_AI_TASK, CONF_CLIMATE, CONF_HVAC_MODE, DOMAIN
+from .const import CONF_AI_TASK, CONF_CLIMATE, CONF_HVAC_MODE, CONF_PROVIDER, DOMAIN
 from .coordinator import PlanCoordinator
 from .devices import ClimateBed, device_for
-from .oura import OuraClient
+from .providers import client_for
 from .runner import NightRunner
 from .services import async_setup_services
 from .studies import StudyLibrary
@@ -74,10 +75,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SleepClimateConfigEntry)
     implementation = await config_entry_oauth2_flow.async_get_config_entry_implementation(hass, entry)
     session = config_entry_oauth2_flow.OAuth2Session(hass, entry, implementation)
     device = device_for(hass, entry.options[CONF_CLIMATE], entry.options.get(CONF_HVAC_MODE))
-    coordinator = PlanCoordinator(hass, entry, OuraClient(session), device)
+    coordinator = PlanCoordinator(hass, entry, client_for(hass, entry.data.get(CONF_PROVIDER), session), device)
     await coordinator.async_load_history()
-    # Not async_config_entry_first_refresh: with Oura down the bed still runs its normal program. A failed sign-in
-    # still starts re-authentication.
+    # Not async_config_entry_first_refresh: with the sleep tracker's service down the bed still runs its normal
+    # program. A failed sign-in still starts re-authentication.
     await coordinator.async_refresh()
     runner = NightRunner(hass, entry, device, coordinator)
     entry.runtime_data = SleepClimateData(coordinator, runner, device)

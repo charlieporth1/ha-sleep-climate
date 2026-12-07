@@ -1,4 +1,4 @@
-"""Fetches the sleeper's Oura nights and works out tonight's plan."""
+"""Fetches the sleeper's nights (Oura, Google Health or Google Fit) and works out tonight's plan."""
 from __future__ import annotations
 
 import asyncio
@@ -39,7 +39,7 @@ from .const import (
 )
 from .devices import ClimateBed
 from .engine import ai_program, planner
-from .oura import OuraAuthError, OuraClient, OuraError
+from .providers import ProviderAuthError, ProviderError, SleepProvider
 
 _LOGGER = logging.getLogger(__name__)
 AI_TIMEOUT_S = 150  # the AI designing a night (a long answer)
@@ -47,11 +47,12 @@ AI_FRESH = dt.timedelta(hours=36)  # an AI night older than this isn't used (the
 # After a failed design, the next try for the same night: the next update (a start tries at once, and so does a new
 # version of the integration, which may have fixed the cause).
 AI_RETRY = dt.timedelta(minutes=30)
-# The fields of an Oura sleep document the planner reads: the history is saved with just these (2 years of full
-# documents would be megabytes), so a restart doesn't read two years of nights from Oura again.
+# The fields of an (Oura-shaped) sleep document the planner reads: the history is saved with just these (2 years of
+# full documents would be megabytes), so a restart doesn't read two years of nights from the provider again. "staged":
+# False for a night that only knows asleep / awake (some Google nights); Oura's nights are always staged.
 SLEEP_KEYS = ("id", "day", "type", "bedtime_start", "bedtime_end", "sleep_phase_5_min", "latency", "deep_sleep_duration",
               "rem_sleep_duration", "awake_time", "total_sleep_duration", "efficiency", "average_heart_rate",
-              "lowest_heart_rate", "average_hrv")
+              "lowest_heart_rate", "average_hrv", "staged")
 
 
 def _read_version() -> str:
@@ -74,19 +75,20 @@ def _version() -> str:
 class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """data = tonight's plan (planner.plan's result) plus "computed"."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, oura: OuraClient, device: ClimateBed) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, provider: SleepProvider, device: ClimateBed) -> None:
         super().__init__(
             hass, _LOGGER, config_entry=entry, name=f"{DOMAIN} {entry.title}",
             update_interval=dt.timedelta(minutes=UPDATE_MINUTES),
         )
-        self.oura = oura
+        self.provider = provider
         self.device = device
-        self._sleeps: dict[str, dict[str, Any]] = {}  # by Oura document id
+        self._sleeps: dict[str, dict[str, Any]] = {}  # by the provider's document id
         self._history_day: dt.date | None = None  # when the full history was last read
         self._wake: dict[str, Any] = {}
         self._wake_day: dt.date | None = None
+        # (Named ".oura" from when Oura was the only provider: kept, so existing installs keep their saved history.)
         self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.oura")
-        # The AI-designed night (the AI program option): designed once a new Oura night is in, saved.
+        # The AI-designed night (the AI program option): designed once a new night is in, saved.
         self._ai_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.ai")
         self.ai: dict[str, Any] | None = None
         self.ai_error: str | None = None
@@ -94,7 +96,7 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ai_inputs: tuple | None = None  # the last nights etc., for a design asked for at a start
 
     async def async_load_history(self) -> None:
-        """The Oura nights saved by the last run (today's full read, if it happened today)."""
+        """The nights saved by the last run (today's full read, if it happened today)."""
         self.ai = await self._ai_store.async_load()
         saved = await self._store.async_load()
         if not saved:
@@ -138,7 +140,7 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         nights = self._ai_inputs[0] if self._ai_inputs else []
         newest = dt.date.fromisoformat(nights[-1]["day"]) if nights else None
         if newest and (now.date() - newest).days >= 2:
-            return f"no new Oura night since {newest.strftime('%b')} {newest.day}"
+            return f"no new {self.provider.name} night since {newest.strftime('%b')} {newest.day}"
         return "not designed yet"
 
     def profile(self) -> dict[str, Any]:
@@ -164,18 +166,18 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today = dt_util.now().date()
         try:
             # Two years of nights once (the best-wake search reads them), saved; after that only the recent nights
-            # (Oura can still revise the last few) and any days missed since the last read.
+            # (the provider can still revise the last few) and any days missed since the last read.
             if not self._sleeps:
                 start = today - dt.timedelta(days=HISTORY_DAYS)
             else:
                 newest = max(dt.date.fromisoformat(s["day"]) for s in self._sleeps.values())
                 start = min(today - dt.timedelta(days=RECENT_DAYS), newest - dt.timedelta(days=2))
-            sleeps = await self.oura.sleeps(start, today + dt.timedelta(days=1))
-            ready = await self.oura.readiness(today - dt.timedelta(days=RECENT_DAYS), today + dt.timedelta(days=1))
-        except OuraAuthError as err:
+            sleeps = await self.provider.sleeps(start, today + dt.timedelta(days=1))
+            ready = await self.provider.readiness(today - dt.timedelta(days=RECENT_DAYS), today + dt.timedelta(days=1))
+        except ProviderAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
-        except OuraError as err:
-            raise UpdateFailed(f"Oura: {err}") from err
+        except ProviderError as err:
+            raise UpdateFailed(f"{self.provider.name}: {err}") from err
         for s in sleeps:
             self._sleeps[s.get("id") or f"{s.get('day')}-{s.get('bedtime_start')}"] = {k: s.get(k) for k in SLEEP_KEYS}
         cut_day = (today - dt.timedelta(days=HISTORY_DAYS)).isoformat()
@@ -250,7 +252,7 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             text = ai_program.prompt(self.config_entry.title, nights, readiness, profile, found,
                                      self.hass.config.language,
                                      "heated or cooled air with a fan" if self.device.has_fan
-                                     else "a heated or cooled pad or cover")
+                                     else "a heated or cooled pad or cover", source=self.provider.name)
             async with asyncio.timeout(AI_TIMEOUT_S):
                 resp = await self.hass.services.async_call(
                     "ai_task", "generate_data",

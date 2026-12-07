@@ -1,0 +1,118 @@
+# AI Changelog
+
+Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5). Sleep Climate itself was created
+by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
+file only lists what the AI-assisted work changed on top of their version 0.6.17.
+
+## 0.7.0 follow-up (2026-12-06, evening): heart rate froze Home Assistant at setup
+
+Found when the first real Google Health account was set up on the deployment server.
+
+- **Bug:** Google stores heart rate as often as once a second (~28,800 readings a night). The clients read and parsed
+  every reading of the last 16 nights (~460,000) on Home Assistant's event loop, which froze all of Home Assistant
+  for 1–2 minutes at setup and after every restart (100% CPU, not answering even locally).
+- **Fix:** heart rate is read for the **last 3 nights** only (the plan uses last night's), and parsed in a worker
+  thread into **5-minute averages** (`providers/base.py: heart_rate_buckets`). Night average and lowest 5-minute
+  value come out the same, and about 100 values a night are kept instead of ~28,800. Same change for Google Fit.
+  Daily HRV is still read for 16 nights (it's one value a day).
+- **Measured:** on HA's own runtime, 3 nights of per-second heart rate now block the event loop for at most 23 ms
+  (was over a minute). After deployment, HA answered in 2–7 ms during a Sleep Climate refresh.
+- **Debug logging** in the Google Health client: point counts and field names per data type (no health values).
+- **Tests:** 2 new (heart rate only for recent nights; bucketing keeps average and lowest). 108 passed, lint clean.
+- **Live check of the filters** (real account): they work. Empty heart rate, HRV and skin temperature came from the
+  account's data, not the code: newest HRV 2026-07-27, newest heart rate 2026-11-30, no skin temperature at all.
+
+## 0.7.0 (2026-12-06): choose your sleep data source: Oura, Google Health or Google Fit
+
+**Request** (from [AI-Prompt.txt](AI-Prompt.txt)): make the project work with Google Fit or Google Health, chosen by
+the user, instead of only the Oura ring; write a README.md and this changelog; credit the original author.
+
+### What changed for users
+
+- **New first setup step: "Where your nights come from"**, with Oura ring, Google Health (Fitbit, Pixel Watch) or
+  Google Fit. Each sleeper (config entry) has its own source, so two sleepers can use different ones.
+- **Google sign-in** through Home Assistant's application credentials. A credential whose client ID ends in
+  `.apps.googleusercontent.com` is used as a Google sign-in, any other as an Oura one. The setup only offers the
+  credentials of the source you picked, and says what to add if there are none.
+- **Clear errors:** "your Google account isn't linked to Google Health yet" (Google's `ACCOUNT_NOT_LINKED`), and an
+  API that isn't enabled in your Cloud project is reported as such instead of starting an endless re-authentication.
+- **Provider-neutral wording** in the setup, settings, card, pop-up, AI note and AI biorhythm ("your sleep data"
+  instead of "your Oura data"). The AI-biorhythm consent dialog and the AI's prompt name the actual source.
+- **Existing Oura setups are untouched:** entries without a stored source are Oura. The saved 2-year history keeps
+  its storage key, so nothing is read again. Unique IDs and entity IDs are unchanged.
+
+### How it works
+
+- New package `custom_components/sleep_climate/providers/`:
+  - `base.py`: shared errors (`ProviderAuthError`, `ProviderError`, `AccountNotLinkedError`), one GET helper that
+    tells "sign in again" from "API disabled" from "account not linked", and `night_document()`. That function turns
+    any source's sleep-stage segments into the **Oura-shaped `sleep` document the engine already reads** (5-minute
+    hypnogram string, latency, deep/REM/awake/total durations, efficiency, average and lowest-5-minute heart rate,
+    HRV). The planner's tested rules didn't need rewriting.
+  - `oura.py`: the original Oura client, moved here unchanged except for the shared error classes.
+  - `google_health.py`: Google Health API v4. Sleep via `dataPoints:reconcile` (merges overlapping sources; pages of
+    25), filtered on `sleep.interval.civil_end_time`. Stages DEEP/LIGHT/REM/AWAKE map to Oura's 1/2/3/4; classic
+    nights (ASLEEP/RESTLESS/AWAKE) are marked unstaged. It also reads heart rate for recent nights (cached per night
+    and update time), daily HRV, and skin temperature (`daily-sleep-temperature-derivations`, nightly minus baseline
+    = Oura's `temperature_deviation`). The account id comes from `users/me/identity` (`healthUserId`). Local times
+    use the UTC offset Google stored with each night.
+  - `google_fit.py`: Google Fit REST. Sleep sessions (activity type 72), stages from the merged
+    `com.google.sleep.segment` source (1 awake, 2 asleep, 3 out of bed, 4 light, 5 deep, 6 REM), heart rate from the
+    merged heart-rate source. Long ranges are read a month at a time. The account id comes from OpenID `userinfo`
+    (`sub`). Fit has no skin temperature or HRV, so readiness is empty.
+  - `__init__.py`: the provider list, names, scopes, and `client_for()`.
+- `engine/planner.py`: a `staged` flag per night. Unstaged nights still count for wake times, latency and late
+  waking, but are left out of the deep-sleep rule, the deep-sleep timing, the "enough sleep" wake target, the "best
+  wake time" search and the AI hypnograms. Counted as zero deep sleep, they would have fired the "less deep sleep"
+  rule wrongly. Oura nights are always staged, so Oura behaviour is unchanged.
+- `engine/ai_program.py`: the prompt names the source (new optional `source` argument) and says `None` means "not
+  measured".
+- `config_flow.py`: provider step (`async_step_user`), a filtered `async_step_pick_implementation`, per-provider
+  scopes plus `access_type=offline&prompt=consent` for Google (without these Google gives no refresh token), the
+  provider stored in entry data, and re-authentication that keeps the provider.
+- `application_credentials.py`: `GoogleImplementation` (Google's authorize/token endpoints) next to the existing
+  `OuraImplementation`.
+- `const.py`: provider ids, Google endpoints and scopes.
+- `manifest.json`: version 0.7.0.
+
+### Decisions and trade-offs
+
+- **Oura was kept** rather than replaced: removing it would break every existing install. "Instead of Oura" is
+  delivered as a choice.
+- **The Oura HRV-balance / resting-HR score rule is not emulated for Google.** Google has no such scores. Inventing
+  one with the same "under 60" threshold would be a rule nobody has validated, so it stays quiet for Google sources.
+  The README says so.
+- **Google Fit is implemented but flagged.** Google closed new Fit API sign-ups in 2024 and supports the REST API only
+  until the end of 2026 (about three weeks after this change). The setup and README steer users to Google Health.
+- The original rules were validated on Oura nights. They have **not** been re-validated on Google Health nights;
+  that's on the roadmap.
+
+### Not verified against live Google accounts
+
+The Google clients were written from Google's published API reference and tested against recorded-shape responses,
+not a live account. Points to watch on a first real sign-in:
+- The main-sleep flag: the docs show both `metadata.mainSleep` and `metadata.main`. Both are read, and the longest
+  sleep of each day is used either way.
+- The filter on `daily-sleep-temperature-derivations` uses the documented `{type}.date` pattern, not yet confirmed
+  for that type.
+- Google Fit's session paging (`hasMoreData` / `nextPageToken`) is bounded to avoid loops.
+
+### Tests
+
+- New `tests/test_providers.py` (9 tests): night-document conversion, unstaged nights, naps, the planner ignoring
+  unstaged nights for the deep-sleep rule, the Google Health client (stages, local times, HRV, heart-rate caching,
+  paging, skin temperature, identity, 401 / not-linked / API-disabled errors), and the Google Fit client (staged and
+  unstaged sessions, non-sleep sessions ignored, account id).
+- New flow tests in `tests/test_init.py`: Google Health end-to-end setup (only the Google credential offered, Google's
+  sign-in URL with the right scopes and offline access, entry stores provider and id), Google picked without a Google
+  credential, and the not-linked abort.
+- Existing tests updated for the new first step, the `staged` history field, and the AI-consent placeholder.
+- Result: **106 passed** (was 94) on Home Assistant 2026.10.4 / Python 3.14; `ruff check` clean. The browser (card)
+  tests in `tests_frontend/` were not run; only three card strings changed.
+
+### Docs
+
+- `README.md`: credits to the original author at the top and in "Credits and licence"; a new "Sleep data sources"
+  section (what each source provides and which rules apply); "Setting up Google Health or Google Fit"; install notes
+  for this fork; provider-neutral wording throughout.
+- `AI-Changelog.md`: this file.

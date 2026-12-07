@@ -8,18 +8,17 @@ from aiohttp import ClientError, ClientResponseError
 
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
 
-from .const import OURA_API
+from ..const import OURA_API
+from .base import ProviderAuthError, ProviderError
 
-
-class OuraAuthError(Exception):
-    """The Oura sign-in needs renewing."""
-
-
-class OuraError(Exception):
-    """Oura couldn't be reached or answered with an error."""
+# The names this client always had.
+OuraAuthError = ProviderAuthError
+OuraError = ProviderError
 
 
 class OuraClient:
+    name = "Oura"
+
     def __init__(self, session: OAuth2Session) -> None:
         self._session = session
 
@@ -51,8 +50,13 @@ class OuraClient:
         return await self._get("daily_readiness", {"start_date": start.isoformat(), "end_date": end.isoformat()})
 
     async def user_id(self) -> str:
-        resp = await self._session.async_request("get", OURA_API + "personal_info")
-        if resp.status in (401, 403):
-            raise OuraAuthError(f"Oura answered {resp.status}")
-        resp.raise_for_status()
-        return str((await resp.json())["id"])
+        try:
+            resp = await self._session.async_request("get", OURA_API + "personal_info")
+            if resp.status in (401, 403):
+                raise OuraAuthError(f"Oura answered {resp.status}")
+            resp.raise_for_status()
+            return str((await resp.json())["id"])
+        except ClientResponseError as err:
+            raise OuraError(f"Oura answered {err.status}") from err
+        except ClientError as err:
+            raise OuraError(str(err)) from err
