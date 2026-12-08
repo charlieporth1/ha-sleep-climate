@@ -162,7 +162,8 @@ function t(key, vars = {}) {
   return text.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ""));
 }
 // A step's name in the viewer's language (the integration sends English labels).
-const phaseName = (s) => (STRINGS[LANG]?.[`phase_${s.key}`] || STRINGS[String(LANG).split("-")[0]]?.[`phase_${s.key}`] || s.label);
+const phaseName = (s) => (STRINGS[LANG]?.[`phase_${s.key}`] || STRINGS[String(LANG).split("-")[0]]?.[`phase_${s.key}`] || s.label)
+  + (s.part ? ` ${s.part}` : "");  // a wake-up ramp's steps: "Before waking 1/2", "2/2"
 
 const NOTE_WAIT = 40e3;  // the AI note is waited for this long after a start
 

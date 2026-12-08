@@ -4,6 +4,26 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.8.1 (2026-12-08): wake-up ramp
+
+**Request:** warm the bed to about 87°F for an hour, then 95°F for two hours, then 110°F for the last 30 minutes before
+waking: 3 h 30 min of warming in all.
+
+- **New settings page "Wake-up ramp"** (Configure → Wake-up ramp): up to four steps (temperature + minutes), run in
+  order, the last one ending at the wake-up time. Saved as the option `wake_ramp`; each step is checked against the
+  bed's own range (Eight Sleep: 55–110°F). All empty removes it.
+- **Engine** (`engine/program.py`): `validate_ramp`, `apply_ramp` (the ramp's last step becomes the wake phase; the
+  others ride in the before-waking phase) and `schedule()` laying the ramp out as numbered steps (`part` "1/2", "2/2").
+  On a late start the ramp's earliest (coolest) steps give up their time first.
+- **Runner:** the ramp replaces the before-waking and wake phases of whichever program runs (recommended, your
+  biorhythm or the AI's), in tonight's schedule and in the "normal" comparison line. The nightly rules' changes that
+  only touch those two phases are dropped from the list, since they no longer happen. The ramp steps aren't used to
+  learn from manual changes.
+- **Card:** ramp steps are named "Before waking 1/2", "2/2".
+- **Interpretation:** "87° for 1 hour, 95° for 2 hours, 110° for 30 minutes" read as one rising ramp, coolest first:
+  87°F from 3 h 30 min before waking, 95°F from 2 h 30 min before, 110°F for the last 30 min.
+- **Tests:** 4 new (layout, late start, validation, settings page to bed end to end). 112 passed, ruff clean.
+
 ## 0.8.0 (2026-12-07): integration id renamed to `sleep_climate_ctp`
 
 So this fork can be installed next to the original Sleep Climate without clashing.

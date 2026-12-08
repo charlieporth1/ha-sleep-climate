@@ -27,6 +27,7 @@ from .const import (
     CONF_LENGTH,
     CONF_MORNINGS,
     CONF_PROGRAM,
+    CONF_WAKE_RAMP,
     DEFAULT_LENGTH,
     DOMAIN,
     EVENT_FINISHED,
@@ -150,6 +151,12 @@ class NightRunner:
         elif abs((end - normal_end).total_seconds()) > 60:
             summary += f" · until {_ampm(end)}"
         changes = list(ai["changes"]) if ai else list(plan["changes"]) if fresh else []
+        # The sleeper's own wake-up ramp replaces the before-waking and wake phases of whichever program runs; the
+        # rules' changes to those two phases alone don't happen then, so they aren't listed.
+        ramp = o.get(CONF_WAKE_RAMP) or []
+        if ramp:
+            steps, normal = program.apply_ramp(steps, ramp), program.apply_ramp(normal, ramp)
+            changes = [c for c in changes if not (c.get("steps") and set(c["steps"]) <= {"prewake", "wake"})]
         ch = (mornings.get(kind) or {}).get("change") if fresh else None
         if ch:
             tm = _ampm(end)
@@ -397,7 +404,7 @@ class NightRunner:
         """Step i is over: note what the bed is set to, against the plan (a change from the remote, app or controls
         during the step shows up here)."""
         step = self.run["schedule"][i]
-        if self.run.get("index") != i or step["key"] not in program.NIGHT_PHASES:
+        if self.run.get("index") != i or step["key"] not in program.NIGHT_PHASES or step.get("part"):
             return
         night = dt_util.as_local(dt_util.parse_datetime(self.run["started"])).date().isoformat()
         self.observations = learn.observe(self.observations, night, step["key"], step["temp"], self.device.target_temp())

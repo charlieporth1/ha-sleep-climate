@@ -122,3 +122,35 @@ def test_note_names_the_program_it_compares_with() -> None:
     text = prompt("Alex", run, "°F", "en")
     assert "the recommended program (dashed)" in text and "normal program" not in text
     assert "your biorhythm (dashed)" in prompt("Alex", dict(run, program_source="mine"), "°F", "en")
+
+
+RAMP = [{"temp": 87, "minutes": 60}, {"temp": 95, "minutes": 120}, {"temp": 110, "minutes": 30}]
+
+
+def test_wake_ramp_replaces_before_waking_and_wake():
+    steps = program.apply_ramp(program.preset("cool_pad", "°F"), RAMP)
+    sched = program.schedule(steps, at(2026, 12, 8, 22, 0), at(2026, 12, 9, 6, 30))
+    tail = [(s["key"], s.get("part"), s["temp"], s["minutes"]) for s in sched[-3:]]
+    assert tail == [("prewake", "1/2", 87, 60), ("prewake", "2/2", 95, 120), ("wake", None, 110, 30)]
+    assert sched[-3]["start"] == at(2026, 12, 9, 3, 0).isoformat()  # 3 h 30 min of warming before 6:30
+    assert sched[-1]["end"] == at(2026, 12, 9, 6, 30).isoformat()
+    assert [s["key"] for s in sched[:4]] == ["warmup", "ease", "early", "late"]  # the night itself is untouched
+    assert all("ramp" not in s for s in sched)
+    assert program.apply_ramp(steps, []) == steps
+
+
+def test_wake_ramp_late_start_keeps_the_warmest_steps():
+    steps = program.apply_ramp(program.preset("cool_pad", "°F"), RAMP)
+    sched = program.schedule(steps, at(2026, 12, 9, 4, 0), at(2026, 12, 9, 6, 30))  # 2 h 30 min to go
+    # 150 min: the 20-min warm-up at the start stays, so the ramp gives up 80 min, from its coolest step first
+    assert [(s.get("part"), s["temp"], s["minutes"]) for s in sched] == [(None, 68, 20), ("2/2", 95, 100),
+                                                                         (None, 110, 30)]
+
+
+def test_validate_ramp():
+    assert program.validate_ramp(None) == []
+    assert program.validate_ramp(RAMP) == RAMP
+    for bad in ([{"temp": 87, "minutes": 0}], [{"temp": "hot", "minutes": 30}], [{"temp": 90, "minutes": 30}] * 5,
+                [{"temp": 90, "minutes": 200}, {"temp": 95, "minutes": 200}]):
+        with pytest.raises(ValueError):
+            program.validate_ramp(bad)

@@ -324,7 +324,8 @@ async def test_switch_off_turns_bed_off(hass: HomeAssistant, entry, freezer: Fro
 
 async def test_settings_menu(hass: HomeAssistant, entry) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] == "menu" and result["menu_options"] == ["program", "mornings", "limits", "summary"]
+    assert result["type"] == "menu" and result["menu_options"] == ["program", "wake_up", "mornings", "limits",
+                                                                         "summary"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "program"})
     assert result["step_id"] == "program" and [str(k) for k in result["data_schema"].schema] == ["source"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"source": "mine"})
@@ -854,3 +855,48 @@ async def test_limits_page_without_a_room_sensor(hass: HomeAssistant, entry) -> 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "limits"})
     assert result["description_placeholders"]["room_state"].startswith("No room sensor found on the bed")
+
+
+async def test_wake_up_ramp(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    """The settings page saves a 3-step wake-up ramp; tonight ends with it, the last step at the wake-up time."""
+    ramp = {"step1_temp": 87, "step1_minutes": 60, "step2_temp": 95, "step2_minutes": 120,
+            "step3_temp": 110, "step3_minutes": 30}
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "wake_up"})
+    assert result["step_id"] == "wake_up"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], ramp)
+    assert result["errors"] == {"base": "wake_up"}  # this bed goes up to 109
+    assert "109" in result["description_placeholders"]["error"]
+
+    s = hass.states.get(BED)
+    hass.states.async_set(BED, s.state, {**s.attributes, "max_temp": 110})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], ramp)
+    assert result["step_id"] == "init"
+    await hass.async_block_till_done()
+    assert entry.options["wake_ramp"] == [{"temp": 87, "minutes": 60}, {"temp": 95, "minutes": 120},
+                                          {"temp": 110, "minutes": 30}]
+
+    temps = async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    events = []
+    hass.bus.async_listen("sleep_climate_ctp_started", events.append)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
+    await hass.async_block_till_done()
+    sched = events[0].data["schedule"]
+    assert [(s["temp"], s["minutes"]) for s in sched[-3:]] == [(87, 60), (95, 120), (110, 30)]
+    assert sched[-1]["end"] == events[0].data["end"]
+    assert [(s["temp"], s["minutes"]) for s in events[0].data["normal_schedule"][-3:]] == [(87, 60), (95, 120),
+                                                                                         (110, 30)]
+    for s in sched[-3:]:  # each warming step reaches the bed
+        freezer.move_to(dt.datetime.fromisoformat(s["start"]) + dt.timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert temps[-1].data["temperature"] == s["temp"]
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "wake_up"})
+    assert "3 h 30 min" in result["description_placeholders"]["now"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})  # all empty: none
+    await hass.async_block_till_done()
+    assert "wake_ramp" not in entry.options

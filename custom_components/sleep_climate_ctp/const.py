@@ -43,6 +43,7 @@ CONF_PRESET: Final = "preset"
 CONF_PROGRAM: Final = "program"
 CONF_MY_PROGRAM: Final = "my_program"  # your own biorhythm, kept while the recommended program runs
 CONF_PROGRAM_SOURCE: Final = "program_source"  # "recommended" (a PRESET, from the studies) or "mine" (your biorhythm)
+CONF_WAKE_RAMP: Final = "wake_ramp"  # [{"temp", "minutes"}, ...]: replaces the before-waking and wake phases
 CONF_MORNINGS: Final = "mornings"
 CONF_HVAC_MODE: Final = "hvac_mode"
 CONF_TEMP_MIN: Final = "temp_min"

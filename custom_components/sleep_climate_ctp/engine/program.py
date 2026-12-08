@@ -204,14 +204,68 @@ def fallback_mornings(rules: dict[str, Any] | None, length: int) -> dict[str, An
     return out
 
 
+RAMP_MAX_STEPS = 4
+RAMP_MAX_MIN = 360  # the whole wake-up ramp: at most 6 hours
+
+
+def validate_ramp(ramp: Any) -> list[dict[str, Any]]:
+    """A wake-up ramp: [{"temp", "minutes"}, ...] in order, the last one ending at the wake-up time. [] = none."""
+    if not ramp:
+        return []
+    if not isinstance(ramp, list) or len(ramp) > RAMP_MAX_STEPS:
+        raise ValueError(f"the wake-up ramp has 1 to {RAMP_MAX_STEPS} steps")
+    out = []
+    for n, s in enumerate(ramp, 1):
+        temp, minutes = s.get("temp") if isinstance(s, dict) else None, s.get("minutes") if isinstance(s, dict) else None
+        if not isinstance(temp, (int, float)):
+            raise ValueError(f"wake-up step {n}: temp must be a number")
+        if not (isinstance(minutes, int) and 1 <= minutes <= RAMP_MAX_MIN):
+            raise ValueError(f"wake-up step {n}: minutes must be a whole number 1-{RAMP_MAX_MIN}")
+        out.append({"temp": temp, "minutes": minutes})
+    if sum(s["minutes"] for s in out) > RAMP_MAX_MIN:
+        raise ValueError(f"the wake-up ramp is at most {RAMP_MAX_MIN} minutes in all")
+    return out
+
+
+def apply_ramp(steps: list[dict[str, Any]], ramp: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """The program with the sleeper's wake-up ramp in place of its own "before waking" and "wake" phases.
+
+    The ramp's last step becomes the wake phase (it ends at the wake-up time); the steps before it ride in the
+    before-waking phase (its minutes are their sum) and schedule() lays them out one after another."""
+    if not ramp:
+        return steps
+    out = []
+    for s in steps:
+        if s["key"] == "prewake":
+            s = dict(s, temp=ramp[0]["temp"], minutes=sum(r["minutes"] for r in ramp[:-1]), ramp=ramp[:-1])
+        elif s["key"] == "wake":
+            s = dict(s, temp=ramp[-1]["temp"], minutes=ramp[-1]["minutes"])
+        out.append(s)
+    return out
+
+
 def schedule(steps: list[dict[str, Any]], now: dt.datetime, end: dt.datetime) -> list[dict[str, Any]]:
-    """Tonight's timed steps: each phase with its start and end. Phases that got no time are left out."""
+    """Tonight's timed steps: each phase with its start and end. Phases that got no time are left out.
+
+    A before-waking phase carrying a wake-up ramp (apply_ramp) becomes one step per ramp step, numbered in `part`
+    ("1/2"). If a late start shortened the phase, the ramp's earliest steps give up their time first: the warmest
+    steps, nearest the wake-up, are kept."""
     avail = round((end - now).total_seconds() / 60)
     mins = fit([s.get("minutes") for s in steps], avail)
     out, t = [], now
     for s, m in zip(steps, mins, strict=True):
-        e = t + dt.timedelta(minutes=m)
-        if m > 0:
-            out.append(dict(s, minutes=m, start=t.isoformat(), end=e.isoformat()))
-        t = e
+        parts = [(dict(s, minutes=m), m)]
+        if s.get("ramp"):
+            base = {k: v for k, v in s.items() if k != "ramp"}
+            cut = sum(r["minutes"] for r in s["ramp"]) - m
+            parts = []
+            for n, r in enumerate(s["ramp"], 1):
+                keep = max(0, r["minutes"] - max(cut, 0))
+                cut -= r["minutes"] - keep
+                parts.append((dict(base, temp=r["temp"], minutes=keep, part=f"{n}/{len(s['ramp'])}"), keep))
+        for step, pm in parts:
+            e = t + dt.timedelta(minutes=pm)
+            if pm > 0:
+                out.append(dict(step, start=t.isoformat(), end=e.isoformat()))
+            t = e
     return out

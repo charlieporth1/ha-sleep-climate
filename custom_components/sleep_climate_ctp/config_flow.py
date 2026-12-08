@@ -47,6 +47,7 @@ from .const import (
     CONF_ROOM_SENSOR,
     CONF_TEMP_MAX,
     CONF_TEMP_MIN,
+    CONF_WAKE_RAMP,
     DEFAULT_FAN_RANGE,
     DEFAULT_LENGTH,
     CONF_PROVIDER,
@@ -163,6 +164,14 @@ def _recommended(hass: HomeAssistant, entity_id: str) -> str:
     st = hass.states.get(entity_id)
     modes = (st.attributes.get(ATTR_HVAC_MODES) if st else None) or []
     return "cool_pad" if any(m in modes for m in ("cool", "heat_cool", "auto")) else "warm_air"
+
+
+def _climate_limits(hass: HomeAssistant, entity_id: str) -> tuple[float | None, float | None]:
+    """The bed's own temperature range (min_temp, max_temp), if it is reporting."""
+    s = hass.states.get(entity_id)
+    if s is None:
+        return None, None
+    return s.attributes.get("min_temp"), s.attributes.get("max_temp")
 
 
 def _has_fan(hass: HomeAssistant, entity_id: str, steps: list[dict[str, Any]] | None = None) -> bool:
@@ -389,7 +398,7 @@ class OptionsFlow(OptionsFlow_):
         return dict(self.config_entry.options)
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["program", "mornings", "limits", "summary"],
+        return self.async_show_menu(step_id="init", menu_options=["program", "wake_up", "mornings", "limits", "summary"],
                                     description_placeholders={"saved": self._saved})
 
     async def _save(self, part: str, whole: dict[str, Any] | None = None, **changes: Any) -> ConfigFlowResult:
@@ -518,6 +527,49 @@ class OptionsFlow(OptionsFlow_):
             description_placeholders={"ai_state": "" if has_ai else (
                 "The AI task is greyed out: no AI is set up in Home Assistant yet. Add an AI provider with an AI task (OpenAI, "
                 "Anthropic, Google Gemini, Ollama, ...) under Settings > Devices & services, then come back here.\n\n")})
+
+    async def async_step_wake_up(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Your own wake-up ramp: up to four warming steps before the wake-up time, the last one ending at it. It
+        replaces the program's "before waking" and "wake" phases, whichever program runs. All empty: none."""
+        o = self._o
+        errors: dict[str, str] = {}
+        placeholders = {"error": ""}
+        if user_input is not None:
+            ramp = []
+            for n in range(1, program.RAMP_MAX_STEPS + 1):
+                temp, minutes = user_input.get(f"step{n}_temp"), user_input.get(f"step{n}_minutes")
+                if temp is None and not minutes:
+                    continue
+                ramp.append({"temp": _num(temp) if temp is not None else None,
+                             "minutes": int(minutes) if minutes is not None else None})
+            lo, hi = _climate_limits(self.hass, o[CONF_CLIMATE])
+            try:
+                ramp = program.validate_ramp(ramp)
+                for n, st in enumerate(ramp, 1):
+                    if (lo is not None and st["temp"] < lo) or (hi is not None and st["temp"] > hi):
+                        raise ValueError(f"wake-up step {n}: the bed takes {_num(lo)}-{_num(hi)}")
+            except ValueError as err:
+                errors["base"] = "wake_up"
+                placeholders["error"] = str(err)
+            else:
+                new = {**o, CONF_WAKE_RAMP: ramp} if ramp else {k: v for k, v in o.items() if k != CONF_WAKE_RAMP}
+                return await self._save("Wake-up ramp", new)
+        ramp = o.get(CONF_WAKE_RAMP) or []
+        unit = self.hass.config.units.temperature_unit
+        schema = {}
+        for n in range(1, program.RAMP_MAX_STEPS + 1):
+            st = ramp[n - 1] if n <= len(ramp) else {}
+            schema[vol.Optional(f"step{n}_temp", description={"suggested_value": st.get("temp")})] = NumberSelector(
+                NumberSelectorConfig(min=4, max=120, step=0.5, unit_of_measurement=unit, mode=NumberSelectorMode.BOX))
+            schema[vol.Optional(f"step{n}_minutes", description={"suggested_value": st.get("minutes")})] = (
+                NumberSelector(NumberSelectorConfig(min=0, max=program.RAMP_MAX_MIN, step=5, unit_of_measurement="min",
+                                                    mode=NumberSelectorMode.BOX)))
+        total = sum(st["minutes"] for st in ramp)
+        placeholders["now"] = (f"Now: {' → '.join(f'{_num(st['temp'])}{unit} for {st['minutes']} min' for st in ramp)}"
+                               f" ({total // 60} h {total % 60:02d} min of warming)." if ramp else
+                               "Now: none (the program's own before-waking and wake steps run).")
+        return self.async_show_form(step_id="wake_up", data_schema=vol.Schema(schema), errors=errors,
+                                    description_placeholders=placeholders)
 
     async def async_step_limits(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         o = self._o
