@@ -3,12 +3,15 @@
 Start: tonight's steps from the plan (or the normal program when there's no fresh plan), fitted so the program ends at
 the morning's wake-up time; fires sleep_climate_started with the schedule (for cards and notifications).
 While it runs: each step is sent to the device at its time. The device switched off by hand for 30 s ends the program.
-The run is saved, so it carries on after a Home Assistant restart.
+The run is saved, so it carries on after a Home Assistant restart. Settings saved during a run (which reload the
+sleeper) apply to it at once: the rest of the night is rebuilt with them.
 """
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
+import json
 import logging
 from collections.abc import Callable
 from functools import partial
@@ -18,7 +21,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_point_in_time,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -26,6 +34,9 @@ from .const import (
     CONF_AI_TASK,
     CONF_LENGTH,
     CONF_MORNINGS,
+    CONF_POPUP,
+    CONF_POPUP_PEOPLE,
+    CONF_POPUP_TO,
     CONF_PROGRAM,
     CONF_WAKE_RAMP,
     DEFAULT_LENGTH,
@@ -49,6 +60,11 @@ STORE_VERSION = 1
 STEP_ATTEMPTS = 3  # a step's command is tried this many times
 RETRY_S = 20  # seconds between tries
 AI_START_WAIT_S = 20  # a start while the AI is designing the night waits this long for it
+# The step running now is sent again this often: a bed that dropped a command, or came back from being unreachable
+# with another target, is set as planned again within minutes.
+RESEND = dt.timedelta(minutes=5)
+# Settings that don't change the night itself (who gets the pop-up, which AI writes the note).
+NOT_THE_NIGHT = (CONF_AI_TASK, CONF_POPUP, CONF_POPUP_PEOPLE, CONF_POPUP_TO)
 
 
 def _ampm(t: dt.datetime) -> str:
@@ -89,6 +105,10 @@ class NightRunner:
         self._unsub_state: CALLBACK_TYPE | None = None
         self._listeners: list[Callable[[], None]] = []
         self._unsent: int | None = None  # a step that couldn't be sent: sent as soon as the device is back
+        self._unsub_resend: CALLBACK_TYPE | None = None
+        # The controls changed the bed during the step running now: not sent again over that (until the next step
+        # or Back to plan).
+        self._held = False
 
     # ----- for entities -----
     @property
@@ -116,6 +136,11 @@ class NightRunner:
         return self.hass.data[DOMAIN]["studies"]
 
     # ----- start / stop -----
+    def _settings_key(self) -> str:
+        """The settings a run was planned with: saving different ones during the run rebuilds the rest of it."""
+        keep = {k: v for k, v in self.entry.options.items() if k not in NOT_THE_NIGHT}
+        return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
     def preview(self, now: dt.datetime) -> dict[str, Any]:
         """Tonight's run if it started at `now`: the plan's steps if it is fresh, else the normal program; fitted to
         the morning."""
@@ -194,6 +219,7 @@ class NightRunner:
             "note": ai.get("note") if ai else None,  # the AI wrote it with the design
             "note_refs": (ai.get("note_refs") or []) if ai else [],
             "note_pending": False,
+            "settings": self._settings_key(),
         }
 
     async def async_start(self, context: Context | None = None) -> None:
@@ -280,12 +306,27 @@ class NightRunner:
                                                       "reason": "switched off by hand", "started": saved["started"]})
             return
         saved["note_pending"] = False
+        if saved.get("settings", self._settings_key()) != self._settings_key():
+            saved = self._rebuilt(saved)
+            await self._store.async_save(saved)
+            _LOGGER.info("%s: settings changed; the rest of tonight's program follows them", self.entry.title)
+        else:
+            _LOGGER.info("%s: carrying on with tonight's program", self.entry.title)
         self.run = saved
-        _LOGGER.info("%s: carrying on with tonight's program after a restart", self.entry.title)
         self._begin()
+
+    def _rebuilt(self, saved: dict[str, Any]) -> dict[str, Any]:
+        """A run with the settings saved since it started: the night as it would have been had it started with them
+        (same start time), so steps already over stay over and the rest follow the new settings. Who started it, its
+        note and its studies stay."""
+        fresh = self.preview(dt_util.parse_datetime(saved["started"]))
+        keep = {k: saved.get(k) for k in ("started_by", "note", "note_refs", "studies", "note_pending")}
+        # index None: the step running now is sent again (the new settings), and isn't compared with the old plan.
+        return {**fresh, **keep, "index": None}
 
     def _begin(self) -> None:
         self._unsub_state = async_track_state_change_event(self.hass, self.device.entity_id, self._state_changed)
+        self._unsub_resend = async_track_time_interval(self.hass, self._resend, RESEND)
         self._plan_from(0)
         self._notify()
 
@@ -302,6 +343,9 @@ class NightRunner:
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
+        if self._unsub_resend:
+            self._unsub_resend()
+            self._unsub_resend = None
         if self._off_timer:
             self._off_timer()
             self._off_timer = None
@@ -324,6 +368,9 @@ class NightRunner:
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
+        if self._unsub_resend:
+            self._unsub_resend()
+            self._unsub_resend = None
         if self._off_timer:
             self._off_timer()
             self._off_timer = None
@@ -342,6 +389,8 @@ class NightRunner:
             await self.async_stop("switched off by hand", turn_off=True)
             return
         _, left = self._step_left()
+        if self.running:
+            self._held = True
         await self.device.async_adjust(change, left)
 
     async def async_back_to_plan(self) -> None:
@@ -350,6 +399,7 @@ class NightRunner:
         if step is None:
             return
         i = self.run["index"]
+        self._held = False
         await self.device.async_apply(step, left, last=i == len(self.run["schedule"]) - 1)
 
     # ----- the program -----
@@ -449,6 +499,7 @@ class NightRunner:
             self._observe_end_of(i - 1)
         end = dt_util.parse_datetime(step["end"])
         self._unsent = i
+        self._held = False
         for attempt in range(1, STEP_ATTEMPTS + 1):
             try:
                 if not await self.device.async_wait_available(UNAVAILABLE_WAIT_S):
@@ -476,6 +527,31 @@ class NightRunner:
         await self._store.async_save(self.run)
         self._notify()
         self._plan_from(i + 1)
+
+    @callback
+    def _resend(self, _now: dt.datetime) -> None:
+        """Every RESEND: the step running now, sent again. Not while the bed is off (switched off by hand ends the
+        program; never turn it back on) or can't be reached, not over a change from the controls, and not while a
+        step is being sent."""
+        if not self.running or self._held or (self._task is not None and not self._task.done()):
+            return
+        i = self.run.get("index")
+        if i is None or i >= len(self.run["schedule"]) or not self.device.available or self.device.is_off:
+            return
+        self._start(self._send_again(i))
+
+    async def _send_again(self, i: int) -> None:
+        step, left = self._step_left()
+        if step is None or not self.running or self.run.get("index") != i:
+            return
+        try:
+            await self.device.async_apply(step, left, last=i == len(self.run["schedule"]) - 1)
+            if self._unsent == i:
+                self._unsent = None
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - tried again in RESEND; the next step is sent as planned either way
+            _LOGGER.debug("%s: couldn't send step %s again", self.entry.title, step["key"], exc_info=True)
 
     # ----- switched off by hand -----
     # Off for OFF_GRACE_S (not a blip while a Bluetooth link reconnects or the device changes mode) ends the program.

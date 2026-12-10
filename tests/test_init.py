@@ -83,8 +83,8 @@ async def test_set_up_with_the_recommended_program(hass: HomeAssistant, hass_cli
     assert schema["source"].default() == "recommended"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         "name": "Sam", "climate_entity": BED, "source": "recommended",
-        "weekday_rule": "usual", "weekday_earliest": "06:00:00", "weekday_latest": "06:45:00",
-        "weekend_rule": "usual", "weekend_earliest": "07:00:00", "weekend_latest": "08:00:00",
+        "weekday_rule": "usual", "weekday_earliest": "06:00:00", "weekday_latest": "07:00:00",
+        "weekend_rule": "usual", "weekend_earliest": "07:30:00", "weekend_latest": "09:00:00",
     })
     assert result["type"] == "create_entry"
     o = result["result"].options
@@ -179,8 +179,8 @@ async def test_sign_in_with_google_health(hass: HomeAssistant, hass_client_no_au
     assert result["type"] == "form" and result["step_id"] == "bed"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {
         "name": "Robin", "climate_entity": BED, "source": "recommended",
-        "weekday_rule": "usual", "weekday_earliest": "06:00:00", "weekday_latest": "06:45:00",
-        "weekend_rule": "usual", "weekend_earliest": "07:00:00", "weekend_latest": "08:00:00",
+        "weekday_rule": "usual", "weekday_earliest": "06:00:00", "weekday_latest": "07:00:00",
+        "weekend_rule": "usual", "weekend_earliest": "07:30:00", "weekend_latest": "09:00:00",
     })
     assert result["type"] == "create_entry"
     entry = result["result"]
@@ -343,7 +343,8 @@ async def test_settings_menu(hass: HomeAssistant, entry) -> None:
     result = await hass.config_entries.options.async_configure(result["flow_id"], {
         "weekday_rule": "best", "weekday_earliest": "07:00:00", "weekday_latest": "06:00:00",
         "weekend_rule": "usual", "weekend_earliest": "07:00:00", "weekend_latest": "09:00:00"})
-    assert result["errors"] == {"weekday_latest": "window"}
+    # A window that ends before it starts; new times that "usual" wouldn't use.
+    assert result["errors"] == {"weekday_latest": "window", "weekend_rule": "usual_ignores_times"}
 
 
 async def test_no_fan_bed_program_form(hass: HomeAssistant, entry) -> None:
@@ -900,3 +901,153 @@ async def test_wake_up_ramp(hass: HomeAssistant, entry, freezer: FrozenDateTimeF
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})  # all empty: none
     await hass.async_block_till_done()
     assert "wake_ramp" not in entry.options
+
+
+async def test_settings_saved_during_a_run_apply_to_it(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    """Saving settings mid-night reloads the sleeper; the run carries on with the new settings (same start, steps
+    already over stay over), not the schedule it started with."""
+    s = hass.states.get(BED)
+    hass.states.async_set(BED, s.state, {**s.attributes, "max_temp": 110})
+    temps = async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
+    await hass.async_block_till_done()
+    before = dict(entry.runtime_data.runner.run)
+    fake_bed(hass, "heat")
+    s = hass.states.get(BED)
+    hass.states.async_set(BED, s.state, {**s.attributes, "max_temp": 110})
+    freezer.tick(dt.timedelta(hours=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "wake_up"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {
+        "step1_temp": 87, "step1_minutes": 60, "step2_temp": 95, "step2_minutes": 120,
+        "step3_temp": 110, "step3_minutes": 30})
+    assert result["step_id"] == "init"
+    await hass.async_block_till_done()
+
+    run = entry.runtime_data.runner.run
+    assert hass.states.get(switch_id(hass)).state == "on"
+    assert run["started"] == before["started"] and run["end"] == before["end"]
+    assert [(st["temp"], st["minutes"]) for st in run["schedule"][-3:]] == [(87, 60), (95, 120), (110, 30)]
+    assert run["schedule"][:2] == before["schedule"][:2]  # what's over is as it was
+    assert hass.states.get("sensor.sleep_climate_alex_phase").state == "early"
+    assert temps[-1].data["temperature"] == 80
+    stored = await entry.runtime_data.runner._store.async_load()
+    assert stored["schedule"] == run["schedule"]
+
+    # A restart (nothing changed) carries on with it as it is.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.runner.run["schedule"] == run["schedule"]
+
+    for st in run["schedule"][-3:]:  # the new warming steps reach the bed
+        freezer.move_to(dt.datetime.fromisoformat(st["start"]) + dt.timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert temps[-1].data["temperature"] == st["temp"]
+
+
+async def test_wake_up_times_stick(hass: HomeAssistant, entry) -> None:
+    """The Mornings page shows the times as they were saved; new times with "My usual wake time" (which doesn't use
+    them) are flagged instead of quietly thrown away."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "mornings"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {
+        "weekday_rule": "fixed", "weekday_earliest": "05:30:00", "weekday_latest": "06:15:00",
+        "weekend_rule": "best", "weekend_earliest": "07:45:00", "weekend_latest": "08:30:00"})
+    assert result["type"] == "menu"
+    await hass.async_block_till_done()
+    assert entry.options["mornings"] == {
+        "weekday": {"type": "fixed", "time": "06:15", "earliest": "05:30", "latest": "06:15"},
+        "weekend": {"type": "best", "earliest": "07:45", "latest": "08:30"}}
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "mornings"})
+    shown = {str(k): k.default() for k in result["data_schema"].schema}
+    assert shown == {"weekday_rule": "fixed", "weekday_earliest": "05:30", "weekday_latest": "06:15",
+                     "weekend_rule": "best", "weekend_earliest": "07:45", "weekend_latest": "08:30"}
+
+    # "Usual" keeps the times shown (for switching back later) ...
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {**shown, "weekend_rule": "usual"})
+    assert result["type"] == "menu"
+    await hass.async_block_till_done()
+    assert entry.options["mornings"]["weekend"] == {"type": "usual", "earliest": "07:45", "latest": "08:30"}
+    # ... but new times with it would be ignored at night: an error, not a silent loss.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "mornings"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {
+        **shown, "weekend_rule": "usual", "weekend_latest": "10:00:00"})
+    assert result["errors"] == {"weekend_rule": "usual_ignores_times"}
+
+
+async def test_popup_people_stick(hass: HomeAssistant, entry) -> None:
+    """People picked are kept even with the first "show to" choice left on: picking them is choosing the second."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "summary"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {
+        "popup": True, "popup_to": "starter", "popup_people": ["person.sam"]})
+    assert result["type"] == "menu"
+    await hass.async_block_till_done()
+    assert entry.options["popup_people"] == ["person.sam"] and entry.options["popup_to"] == "people"
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "summary"})
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["popup_to"].default() == "people"
+    assert schema["popup_people"].description["suggested_value"] == ["person.sam"]
+    # Emptied and back to the first choice: no one in particular.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"popup": True, "popup_to": "starter"})
+    await hass.async_block_till_done()
+    assert "popup_people" not in entry.options and entry.options["popup_to"] == "starter"
+
+
+async def test_step_sent_again_every_5_minutes(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    """While a program runs, the step running now is sent again every 5 minutes, but not over a change from the
+    controls (until Back to plan), not while the bed can't be reached and never while it is off."""
+    temps = async_mock_service(hass, "climate", "set_temperature")
+    modes = async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    sw = switch_id(hass)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": sw}, blocking=True)
+    await hass.async_block_till_done()
+    fake_bed(hass, "heat")
+
+    async def five_minutes() -> None:
+        freezer.tick(dt.timedelta(minutes=5, seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    freezer.tick(dt.timedelta(minutes=60))  # in the deep-sleep hours (80°), a long step
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    n = len(temps)
+    await five_minutes()
+    assert len(temps) == n + 1 and temps[-1].data["temperature"] == 80
+
+    await hass.services.async_call(DOMAIN, "adjust", {"entity_id": sw, "temperature": 95}, blocking=True)
+    n = len(temps)
+    await five_minutes()
+    assert len(temps) == n  # the controls' 95° holds
+    await hass.services.async_call(DOMAIN, "back_to_plan", {"entity_id": sw}, blocking=True)
+    n = len(temps)
+    await five_minutes()  # sent again once back to plan
+    assert len(temps) == n + 1 and temps[-1].data["temperature"] == 80
+
+    s = hass.states.get(BED)
+    hass.states.async_set(BED, "unavailable", s.attributes)
+    n = len(temps)
+    await five_minutes()
+    assert len(temps) == n  # can't be reached: nothing sent
+
+    hass.states.async_set(BED, "off", s.attributes)  # switched off by hand
+    await hass.async_block_till_done()
+    n, m = len(temps), len(modes)
+    freezer.tick(dt.timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await five_minutes()
+    assert len(temps) == n and len(modes) == m  # never turned back on
+    assert hass.states.get(sw).state == "off"

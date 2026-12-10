@@ -197,23 +197,33 @@ def _mornings_schema(current: dict[str, Any] | None) -> dict:
 
 
 def _mornings(user: dict[str, Any]) -> dict[str, Any]:
+    """The morning rules. The window's times are kept whatever the rule (a "usual" morning doesn't use them), so the
+    page shows them again as they were entered."""
     out = {}
     for kind in KINDS:
         typ, lo, hi = user[f"{kind}_rule"], _hhmm(user[f"{kind}_earliest"]), _hhmm(user[f"{kind}_latest"])
+        out[kind] = {"type": typ, "earliest": lo, "latest": hi}
         if typ == "fixed":
-            out[kind] = {"type": "fixed", "time": hi}
-        elif typ == "usual":
-            out[kind] = {"type": "usual"}
-        else:
-            out[kind] = {"type": typ, "earliest": lo, "latest": hi}
+            out[kind]["time"] = hi
     return out
 
 
-def _check_mornings(user: dict[str, Any]) -> dict[str, str]:
+def _shown_times(current: dict[str, Any] | None, kind: str) -> tuple[str, str]:
+    """The times the Mornings page showed for `kind` (as _mornings_schema fills them in)."""
+    rule = (current or {}).get(kind) or {}
+    lo, hi = DEFAULT_TIMES[kind]
+    return _hhmm(rule.get("earliest", lo)), _hhmm(rule.get("latest", rule.get("time", hi)))
+
+
+def _check_mornings(user: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, str]:
     errors = {}
     for kind in KINDS:
-        if user[f"{kind}_rule"] in ("best", "sleep_target") and _hhmm(user[f"{kind}_earliest"]) >= _hhmm(user[f"{kind}_latest"]):
+        rule, lo, hi = user[f"{kind}_rule"], _hhmm(user[f"{kind}_earliest"]), _hhmm(user[f"{kind}_latest"])
+        if rule in ("best", "sleep_target") and lo >= hi:
             errors[f"{kind}_latest"] = "window"
+        elif rule == "usual" and (lo, hi) != _shown_times(current, kind):
+            # New times with "My usual wake time": they wouldn't wake anyone; say so instead of quietly ignoring them.
+            errors[f"{kind}_rule"] = "usual_ignores_times"
     return errors
 
 
@@ -483,7 +493,7 @@ class OptionsFlow(OptionsFlow_):
         o = self._o
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _check_mornings(user_input)
+            errors = _check_mornings(user_input, o.get(CONF_MORNINGS))
             if not errors:
                 return await self._save("Mornings", **{CONF_MORNINGS: _mornings(user_input)})
         return self.async_show_form(step_id="mornings", data_schema=vol.Schema(_mornings_schema(o.get(CONF_MORNINGS))),
@@ -503,9 +513,9 @@ class OptionsFlow(OptionsFlow_):
                     new[k] = user_input[k]
                 else:
                     new.pop(k, None)
-            if new[CONF_POPUP_TO] == "starter":
-                new.pop(CONF_POPUP_PEOPLE, None)
-            elif not new.get(CONF_POPUP_PEOPLE):
+            if new.get(CONF_POPUP_PEOPLE):
+                new[CONF_POPUP_TO] = "people"  # people picked: they're who it's for (the field goes with that choice)
+            elif new[CONF_POPUP_TO] == "people":
                 errors[CONF_POPUP_PEOPLE] = "pick_people"
             if new.get(CONF_AI_PROGRAM) and not new.get(CONF_AI_TASK):
                 errors[CONF_AI_TASK] = "ai_program_needs_task"  # the AI biorhythm is on (Night program)

@@ -95,6 +95,7 @@
     },
     "error": {
       "window": "The latest time must be after the earliest.",
+      "usual_ignores_times": "\"My usual wake time\" doesn't use these times. To wake at a set time, choose \"A fixed time\" (it uses the latest time) or a window rule.",
       "program": "The program doesn't add up: check each phase's temperature, fan and minutes."
     },
     "abort": {
@@ -168,7 +169,7 @@
         "data": {
           "popup": "Pop-up when a program starts",
           "popup_to": "Show the pop-up to",
-          "popup_people": "People (with the second choice)",
+          "popup_people": "People (picking anyone selects the second choice)",
           "ai_task_entity": "AI task (AI note and AI biorhythm)"
         },
         "data_description": {
@@ -262,6 +263,7 @@
       "program": "The program doesn't add up: check each phase's temperature, fan and minutes.",
       "ai_program_needs_task": "The AI biorhythm (Night program) needs an AI task.",
       "pick_people": "Pick at least one person, or choose the first option.",
+      "usual_ignores_times": "\"My usual wake time\" doesn't use these times. To wake at a set time, choose \"A fixed time\" (it uses the latest time) or a window rule.",
       "wake_up": "The wake-up ramp wasn't saved: see the reason above."
     }
   },

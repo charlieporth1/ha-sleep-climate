@@ -25,6 +25,10 @@ does the inergation only work on <primay user> side for now?
 pubish git resullts and comments  
 
 Can you make it so the bed gets around 87*f for 1 hour before wake up 95*F for 2 hours before wake up and 110 30 minutes before wake up. so the total headed time is 3.5 hours
+
+Make sure the settings stick, they don't right now.
+
+Deploy to <server> for tests
 ## 
 # agy   --dangerously-skip-permissions
 # claude --resume 70f503e0-1d38-47cf-9c9a-937a6ea5b7d0

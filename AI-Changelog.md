@@ -4,6 +4,47 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.8.4 (2026-12-10): the step running now is sent again every 5 minutes
+
+**Request:** send the temperature requests every 5 minutes.
+
+- **Runner:** while a program runs, the step running now (mode, temperature, fan) is sent to the bed again every 5
+  minutes (`RESEND`), so a bed that dropped a command, or came back from being unreachable (the Eight Sleep entity
+  often does) with another target, is set as planned again within minutes. A step that couldn't be sent counts as
+  sent once a resend gets through.
+- **Not sent again:** while the bed is off (switching off by hand ends the program; it is never turned back on),
+  while it can't be reached, while a step is being sent, or over a change made from the card's controls during that
+  step (until the next step or Back to plan). A change made on the bed's own remote or app is set back to the plan
+  within 5 minutes.
+- **Tests:** 1 new. 116 passed, ruff clean.
+
+## 0.8.3 (2026-12-09): wake-up times and pop-up people stick
+
+**Request:** the wake-up times and the people (person entities) didn't stick.
+
+- **Wake-up times** (Configure → Mornings): with the rule "My usual wake time" the page saved no times at all, so
+  the times entered were dropped and the page showed the defaults again. The window's times are now always saved
+  with the rule and shown again as entered. New times together with "My usual wake time" (which doesn't use them)
+  now give an error saying to pick "A fixed time" or a window rule, instead of being quietly ignored.
+- **Pop-up people** (Configure → Pop-up and AI): the people were thrown away unless "Show the pop-up to" was also
+  switched to the second choice. Picking people now selects that choice; emptying the field with the first choice
+  removes them.
+- **Tests:** 2 new; 3 updated (setup forms entered new times with "usual"). 115 passed, ruff clean.
+
+## 0.8.2 (2026-12-09): settings saved during a night apply to it
+
+**Request:** make the settings stick; they didn't.
+
+- **Cause:** the settings were saved (they were in Home Assistant's config entry), but saving reloads the sleeper and a
+  program already running carried on with the schedule it was started with. So a change made during the night (the
+  wake-up ramp, temperatures, mornings, limits) only showed up the next night, and looked like it hadn't stuck.
+- **Fix** (`runner.py`): each run remembers which settings it was planned with. When it resumes after a reload with
+  different ones, the night is rebuilt as if it had started with them (same start time): steps already over stay over,
+  the rest follow the new settings, and the step running now is sent to the bed again. The rebuilt run is saved. A plain
+  restart, or a change only to the pop-up or the AI-note task, carries on unchanged.
+- **Tests:** 1 new (saving the wake-up ramp mid-night changes tonight's remaining steps, keeps the start and end,
+  re-sends the current step and survives a restart). 113 passed.
+
 ## 0.8.1 (2026-12-08): wake-up ramp
 
 **Request:** warm the bed to about 87°F for an hour, then 95°F for two hours, then 110°F for the last 30 minutes before
