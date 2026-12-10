@@ -68,6 +68,10 @@ What that means for the nightly rules:
   count for wake-up times, falling asleep and waking late, but are left out of the deep-sleep and REM rules. Counted
   as zero deep sleep, they would make the "less deep sleep" rule fire wrongly.
 
+**Changing the source:** Settings → Devices & services → Sleep Climate → ⋮ → **Reconfigure**: pick Oura, Google Health
+or Google Fit and sign in to it. The bed, its settings, its entities (so the card and automations) stay; the nights
+are read afresh from the new account.
+
 Times: Google Health stores each night's own UTC offset, which Sleep Climate uses. Google Fit stores UTC only, so its
 nights are read in Home Assistant's time zone.
 
@@ -176,6 +180,7 @@ same settings.
 
 Under **Settings → Night program**, choose **AI biorhythm** (it needs an AI task) and the AI designs the whole night
 instead of your biorhythm and the nightly rules: each step's temperature, fan speed and length, from your last 14 nights
+(or 24 or 34: **Pop-up and AI** → *Sleep data the AI biorhythm reads*)
 (bedtimes, deep sleep, REM, time awake, heart rate, HRV, body temperature, and the newest three nights' sleep stages)
 and a study for each part of the night from the library below. It designs the night once your newest night is in
 (and again when you change your program or limits), so a start doesn't wait for it. Everything it sets stays inside
@@ -222,9 +227,15 @@ saves it and brings you back to the list; close the window when you're done.
   a bedroom temperature sensor (left empty, the bed's own room sensor if it has one, like a BedJet's ambient
   temperature).
 - **Pop-up and AI:** the pop-up on or off, who sees it (the person who started it; for automations and voice
-  assistants, everyone or the people you pick), and the AI task (optional) for the AI note and the AI biorhythm.
+  assistants, everyone or the people you pick; picking people selects that), the AI task (optional) for the AI note
+  and the AI biorhythm, and how many recent nights the AI biorhythm reads (14, 24 or 34).
 
-Changes apply from the next start; a program that is running carries on.
+Changes saved while a program runs apply to it at once: the rest of the night follows them (steps already over stay
+as they were).
+
+While a program runs, the step running now is sent to the bed again every 5 minutes, so a dropped command or a bed
+coming back from being unreachable is set as planned again. A change you make, from the card's controls or from the
+bed's own app or remote, holds until the next step (or **Back to plan**); it is never sent while the bed is off.
 
 ### It learns from you
 

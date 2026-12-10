@@ -104,11 +104,12 @@ def _step_text(s: dict[str, Any], unit: str) -> str:
 
 def prompt(name: str, nights: list[dict[str, Any]], readiness: dict[str, dict[str, Any]], profile: dict[str, Any],
            studies: list[dict[str, Any]], language: str, device: str = "heated and cooled air",
-           source: str = "their sleep tracker") -> str:
-    """The request to the AI. nights: planner.nights_by_day's result (oldest first)."""
+           source: str = "their sleep tracker", recent_nights: int = NIGHTS) -> str:
+    """The request to the AI. nights: planner.nights_by_day's result (oldest first); the newest `recent_nights` of
+    them night by night."""
     unit = profile.get("unit", "°F")
     has_fan = profile.get("fan_min") is not None
-    recent = nights[-NIGHTS:]
+    recent = nights[-recent_nights:]
     base = nights[-BASELINE:]
     usual = ", ".join(f"{k} {_r(_median([n[k] for n in base]))}" for k in
                       ("latency", "total", "deep", "rem", "awake", "late_awake", "hrv", "lowest_hr")) if base else "-"

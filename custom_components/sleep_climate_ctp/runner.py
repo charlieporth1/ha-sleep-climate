@@ -63,8 +63,23 @@ AI_START_WAIT_S = 20  # a start while the AI is designing the night waits this l
 # The step running now is sent again this often: a bed that dropped a command, or came back from being unreachable
 # with another target, is set as planned again within minutes.
 RESEND = dt.timedelta(minutes=5)
+# Within this long of a step being sent, the bed showing its old target again is the bed catching up (a cloud bed can
+# report the old target for a moment), not someone changing it.
+SETTLE = dt.timedelta(minutes=2)
 # Settings that don't change the night itself (who gets the pop-up, which AI writes the note).
 NOT_THE_NIGHT = (CONF_AI_TASK, CONF_POPUP, CONF_POPUP_PEOPLE, CONF_POPUP_TO)
+
+
+def _target(state) -> float | None:
+    """A climate state's target temperature (the middle of a range on devices that only take one)."""
+    t = state.attributes.get("temperature")
+    if t is None:
+        lo, hi = state.attributes.get("target_temp_low"), state.attributes.get("target_temp_high")
+        t = (float(lo) + float(hi)) / 2 if lo is not None and hi is not None else None
+    try:
+        return float(t) if t is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _ampm(t: dt.datetime) -> str:
@@ -565,6 +580,7 @@ class NightRunner:
             i, self._unsent = self._unsent, None
             if i == self.run.get("index") and i < len(self.run["schedule"]):
                 self._start(self._run_step(i))
+        self._changed_on_bed(new, old)
         if new is None or new.state != "off" or not self.running:
             if self._off_timer and new is not None and new.state != "off":
                 self._off_timer()
@@ -572,6 +588,27 @@ class NightRunner:
             return
         if not self._off_timer:
             self._off_timer = async_call_later(self.hass, OFF_GRACE_S, self._off_for_a_while)
+
+    def _changed_on_bed(self, new, old) -> None:
+        """The bed's target or fan changed to something the program didn't set (its app or remote): that holds for
+        the step running now, like a change from the controls, so the 5-minute resend doesn't undo it."""
+        sent = self.device.sent
+        if not self.running or self._held or sent is None or new is None or old is None:
+            return
+        settling = dt_util.utcnow() - sent["at"] < SETTLE
+        gone = (STATE_UNAVAILABLE, STATE_UNKNOWN, "off")
+        if new.state in gone or old.state in gone:
+            return  # coming back from unreachable or off: not a change of setting
+        temp = self.device.target_temp()
+        old_temp = _target(old)
+        fan = new.attributes.get("fan_mode")
+        temp_changed = (temp is not None and temp != old_temp and abs(temp - sent["temp"]) > 0.6
+                        and not (settling and sent["before"] is not None and abs(temp - sent["before"]) <= 0.6))
+        fan_changed = (sent["fan"] and fan != old.attributes.get("fan_mode") and fan != sent["fan"]
+                       and not (settling and fan == sent["fan_before"]))
+        if temp_changed or fan_changed:
+            self._held = True
+            _LOGGER.info("%s: changed on the bed (%s); kept until the next step", self.entry.title, temp)
 
     async def _off_for_a_while(self, _now: dt.datetime) -> None:
         self._off_timer = None

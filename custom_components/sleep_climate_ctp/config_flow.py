@@ -51,6 +51,10 @@ from .const import (
     DEFAULT_FAN_RANGE,
     DEFAULT_LENGTH,
     CONF_PROVIDER,
+    CONF_ACCOUNT,
+    CONF_AI_NIGHTS,
+    AI_NIGHTS_CHOICES,
+    DEFAULT_AI_NIGHTS,
     DOMAIN,
     PROVIDER_OURA,
     RULES,
@@ -266,6 +270,19 @@ class OAuth2FlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
                 options=list(SLEEP_PROVIDERS), translation_key="provider", mode=SelectSelectorMode.LIST)),
         }))
 
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Change where the nights come from (Oura, Google Health, Google Fit) and sign in to it, keeping the bed, its
+        settings and its entities (the card and automations keep working)."""
+        entry = self._get_reconfigure_entry()
+        current = entry.data.get(CONF_PROVIDER) or PROVIDER_OURA
+        if user_input is not None:
+            self._provider = user_input[CONF_PROVIDER]
+            return await self.async_step_pick_implementation()
+        return self.async_show_form(step_id="reconfigure", data_schema=vol.Schema({
+            vol.Required(CONF_PROVIDER, default=current): SelectSelector(SelectSelectorConfig(
+                options=list(SLEEP_PROVIDERS), translation_key="provider", mode=SelectSelectorMode.LIST)),
+        }), description_placeholders={"name": entry.title, "provider": provider_name(current)})
+
     async def async_step_pick_implementation(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """The sign-in (application credential) to use: only the picked provider's. A Google credential (client id
         ending in .apps.googleusercontent.com) serves Google Health and Google Fit; any other is an Oura one."""
@@ -296,11 +313,23 @@ class OAuth2FlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, doma
         except (ProviderError, ClientError, KeyError):
             return self.async_abort(reason="cannot_connect",
                                     description_placeholders={"provider": provider_name(self._provider)})
-        await self.async_set_unique_id(user_id)
+        data[CONF_ACCOUNT] = user_id
+        if self.source == "reconfigure":
+            # Same entry (its unique id, so its entities, stay); the new account's nights replace the old ones.
+            entry = self._get_reconfigure_entry()
+            if any(e.unique_id == user_id or e.data.get(CONF_ACCOUNT) == user_id
+                   for e in self._async_current_entries() if e.entry_id != entry.entry_id):
+                return self.async_abort(reason="already_configured")
+            return self.async_update_reload_and_abort(entry, data=data, reason="reconfigure_successful")
         if self.source == "reauth":
-            self._abort_if_unique_id_mismatch(reason="wrong_account")
-            return self.async_update_reload_and_abort(self._get_reauth_entry(), data_updates=data)
+            entry = self._get_reauth_entry()
+            if (entry.data.get(CONF_ACCOUNT) or entry.unique_id) != user_id:
+                return self.async_abort(reason="wrong_account")
+            return self.async_update_reload_and_abort(entry, data_updates=data)
+        await self.async_set_unique_id(user_id)
         self._abort_if_unique_id_configured()
+        if any(e.data.get(CONF_ACCOUNT) == user_id for e in self._async_current_entries()):
+            return self.async_abort(reason="already_configured")  # a bed switched over to this account
         self._oauth = data
         return await self.async_step_bed()
 
@@ -452,7 +481,9 @@ class OptionsFlow(OptionsFlow_):
             mode=SelectSelectorMode.LIST))}
         return self.async_show_form(
             step_id="program", data_schema=vol.Schema(schema),
-            description_placeholders={"name": self.config_entry.title, "ai_state": "" if ai_tasks else (
+            description_placeholders={"name": self.config_entry.title,
+                                      "nights": str(o.get(CONF_AI_NIGHTS) or DEFAULT_AI_NIGHTS),
+                                      "ai_state": "" if ai_tasks else (
                 "\n\nThe AI biorhythm appears here once an AI is set up in Home Assistant: add an AI provider with an "
                 "AI task (OpenAI, Anthropic, Google Gemini, Ollama, ...) under Settings > Devices & services.")})
 
@@ -462,6 +493,8 @@ class OptionsFlow(OptionsFlow_):
         return self.async_show_menu(step_id="ai_confirm", menu_options=["ai_on", "init"],
                                     description_placeholders={"provider": _provider(self.hass, self._ai_task),
                                                               "name": self.config_entry.title,
+                                                              "nights": str(self._o.get(CONF_AI_NIGHTS)
+                                                                            or DEFAULT_AI_NIGHTS),
                                                               "source": provider_name(
                                                                   self.config_entry.data.get(CONF_PROVIDER))})
 
@@ -507,7 +540,8 @@ class OptionsFlow(OptionsFlow_):
         errors: dict[str, str] = {}
         if user_input is not None:
             new = {**o, CONF_POPUP: bool(user_input.get(CONF_POPUP, True)),
-                   CONF_POPUP_TO: user_input.get(CONF_POPUP_TO) or "starter"}
+                   CONF_POPUP_TO: user_input.get(CONF_POPUP_TO) or "starter",
+                   CONF_AI_NIGHTS: int(user_input.get(CONF_AI_NIGHTS) or o.get(CONF_AI_NIGHTS) or DEFAULT_AI_NIGHTS)}
             for k in (CONF_AI_TASK, CONF_POPUP_PEOPLE):
                 if user_input.get(k):
                     new[k] = user_input[k]
@@ -531,6 +565,9 @@ class OptionsFlow(OptionsFlow_):
                 EntitySelectorConfig(domain="person", multiple=True)),
             vol.Optional(CONF_AI_TASK, description={"suggested_value": o.get(CONF_AI_TASK)}): EntitySelector(
                 EntitySelectorConfig(domain="ai_task", read_only=not has_ai)),
+            vol.Required(CONF_AI_NIGHTS, default=str(o.get(CONF_AI_NIGHTS) or DEFAULT_AI_NIGHTS)): SelectSelector(
+                SelectSelectorConfig(options=[str(n) for n in AI_NIGHTS_CHOICES], translation_key=CONF_AI_NIGHTS,
+                                     mode=SelectSelectorMode.LIST)),
         }
         return self.async_show_form(
             step_id="summary", data_schema=vol.Schema(schema), errors=errors,

@@ -4,6 +4,28 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.9.0 (2026-12-10): change the sleep-data source any time; 14, 24 or 34 nights for the AI; app changes hold
+
+**Requests:** make app changes hold too, like the card; let the health provider be changed at any time; let the
+health data be chosen for 14, 24 or 34 days.
+
+- **Changes on the bed's own app or remote hold** (`runner.py`, `devices.py`): a new target temperature (or fan
+  speed) the program didn't set holds for the step running now, like a change from the card's controls, so the
+  5-minute resend doesn't undo it; the next step (or Back to plan) sets the plan again. In the 2 minutes after a step
+  is sent, the bed showing its previous target again is taken as a cloud bed catching up, not a change.
+- **Reconfigure: where the nights come from** (`config_flow.py`): Devices & services → Sleep Climate → ⋮ →
+  Reconfigure. Pick Oura, Google Health or Google Fit and sign in; the same entry is updated (unique id, entities,
+  card, automations and settings stay). The account is saved as `account` in the entry data; signing in again checks
+  that account. The saved nights are tagged with their account and read afresh after a switch (`coordinator.py`). An
+  account already used by another bed is refused.
+- **AI biorhythm: 14, 24 or 34 nights** (Pop-up and AI page, option `ai_nights`, default 14): how many recent nights
+  the AI reads night by night (`engine/ai_program.py` `prompt(recent_nights=...)`). Changing it asks for a new design.
+  The Night program page and the AI consent page show the number chosen.
+- **README:** Reconfigure, the nights choice, the 5-minute resend and holds; corrected "changes apply from the next
+  start" (since 0.8.2 they apply at once).
+- **Tests:** 3 new (bed change holds, reconfigure Oura → Google Health then re-sign-in, AI nights), 1 updated.
+  119 passed, ruff clean.
+
 ## 0.8.4 (2026-12-10): the step running now is sent again every 5 minutes
 
 **Request:** send the temperature requests every 5 minutes.

@@ -18,6 +18,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     BASELINE_DAYS,
+    CONF_ACCOUNT,
+    CONF_AI_NIGHTS,
     CONF_AI_PROGRAM,
     CONF_AI_TASK,
     CONF_FAN_MAX,
@@ -27,9 +29,11 @@ from .const import (
     CONF_MY_PROGRAM,
     CONF_PROGRAM,
     CONF_PROGRAM_SOURCE,
+    CONF_PROVIDER,
     CONF_ROOM_SENSOR,
     CONF_TEMP_MAX,
     CONF_TEMP_MIN,
+    DEFAULT_AI_NIGHTS,
     DEFAULT_FAN_RANGE,
     DEFAULT_LENGTH,
     DOMAIN,
@@ -101,13 +105,22 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         saved = await self._store.async_load()
         if not saved:
             return
+        if saved.get("account", self._account) != self._account:
+            return  # the sleep data now comes from another account or service: its nights are read afresh
         self._sleeps = saved.get("sleeps") or {}
         day = saved.get("day")
         self._history_day = dt.date.fromisoformat(day) if day else None
 
     def _save_history(self) -> None:
         self._store.async_delay_save(
-            lambda: {"day": self._history_day.isoformat() if self._history_day else None, "sleeps": self._sleeps}, 30)
+            lambda: {"day": self._history_day.isoformat() if self._history_day else None, "sleeps": self._sleeps,
+                     "account": self._account}, 30)
+
+    @property
+    def _account(self) -> str | None:
+        """The sleep-data account the nights come from (changed with Reconfigure)."""
+        e = self.config_entry
+        return f"{e.data.get(CONF_PROVIDER) or 'oura'}:{e.data.get(CONF_ACCOUNT) or e.unique_id}"
 
     def room_temp(self) -> float | None:
         # The sensor picked in Limits, else the bed's own (a BedJet's ambient temperature).
@@ -209,6 +222,11 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(o.get(CONF_AI_PROGRAM) and o.get(CONF_AI_TASK))
 
     @property
+    def ai_nights(self) -> int:
+        """How many recent nights the AI biorhythm reads (14, 24 or 34)."""
+        return int(self.config_entry.options.get(CONF_AI_NIGHTS) or DEFAULT_AI_NIGHTS)
+
+    @property
     def ai_designing(self) -> bool:
         return bool(self._ai_task and not self._ai_task.done())
 
@@ -227,6 +245,7 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # none), which mustn't throw away a good design.
         o = self.config_entry.options
         keep = {"normal": self.base_program()[0], "unit": self.hass.config.units.temperature_unit,
+                **({"nights": self.ai_nights} if self.ai_nights != DEFAULT_AI_NIGHTS else {}),
                 **{k: o.get(k) for k in (CONF_TEMP_MIN, CONF_TEMP_MAX, CONF_FAN_MIN, CONF_FAN_MAX)}}
         return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
@@ -252,7 +271,8 @@ class PlanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             text = ai_program.prompt(self.config_entry.title, nights, readiness, profile, found,
                                      self.hass.config.language,
                                      "heated or cooled air with a fan" if self.device.has_fan
-                                     else "a heated or cooled pad or cover", source=self.provider.name)
+                                     else "a heated or cooled pad or cover", source=self.provider.name,
+                                     recent_nights=self.ai_nights)
             async with asyncio.timeout(AI_TIMEOUT_S):
                 resp = await self.hass.services.async_call(
                     "ai_task", "generate_data",

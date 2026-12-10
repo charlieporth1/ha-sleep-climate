@@ -29,6 +29,16 @@ Can you make it so the bed gets around 87*f for 1 hour before wake up 95*F for 2
 Make sure the settings stick, they don't right now.
 
 Deploy to <server> for tests
+
+can you make it so the temp requests are sent every 5min 
+
+make app changes hold too like the card 
+
+Can you make it so the health provider can be changed at any time
+
+Can you also make it so the health data can be choosen for 14. 24 or 34 days
+
+
 ## 
 # agy   --dangerously-skip-permissions
 # claude --resume 70f503e0-1d38-47cf-9c9a-937a6ea5b7d0

@@ -37,6 +37,7 @@ from homeassistant.components.climate import (
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, ATTR_TEMPERATURE, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
 PERCENT = re.compile(r"^\s*(\d{1,3})\s*%\s*$")
@@ -60,6 +61,7 @@ class ClimateBed:
         self.hass = hass
         self.entity_id = entity_id
         self._hvac_mode = hvac_mode
+        self.sent: dict[str, Any] | None = None  # the program's last step as set: temp, fan mode, when
 
     # ----- what the device can do -----
     def room_sensor(self) -> str | None:
@@ -142,17 +144,26 @@ class ClimateBed:
 
     def _temp_data(self, temp: float) -> dict[str, Any]:
         """The set_temperature data for `temp`: a single target, or a narrow range on devices that only take one."""
-        lo, hi = self.temp_limits()
-        if lo is not None:
-            temp = max(lo, temp)
-        if hi is not None:
-            temp = min(hi, temp)
+        temp = self.clamp(temp)
         s = self.state
         features = int((s.attributes.get(ATTR_SUPPORTED_FEATURES) if s else 0) or 0)
         if features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE and not features & ClimateEntityFeature.TARGET_TEMPERATURE:
             half = 0.5 if self.hass.config.units.temperature_unit == "°C" else 1
             return {ATTR_TARGET_TEMP_LOW: temp - half, ATTR_TARGET_TEMP_HIGH: temp + half}
         return {ATTR_TEMPERATURE: temp}
+
+    def clamp(self, temp: float) -> float:
+        """`temp` within the device's own range (what it is actually set to)."""
+        lo, hi = self.temp_limits()
+        if lo is not None:
+            temp = max(lo, temp)
+        if hi is not None:
+            temp = min(hi, temp)
+        return temp
+
+    def fan_mode(self) -> str | None:
+        s = self.state
+        return s.attributes.get(ATTR_FAN_MODE) if s else None
 
     def _fan_mode(self, fan: float) -> str | None:
         fans = self.fan_percents()
@@ -180,9 +191,14 @@ class ClimateBed:
         s = self.state
         if s is None or s.state != mode:
             await self._call(SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: mode})
+        fan = self._fan_mode(step["fan"]) if step.get("fan") is not None else None
+        # What the program sets, and when (before sending: the bed updates while it's sent): a different target later
+        # is someone's own change (the bed's app or remote).
+        self.sent = {"temp": self.clamp(step["temp"]), "fan": fan, "at": dt_util.utcnow(),
+                     "before": self.target_temp(), "fan_before": self.fan_mode()}
         await self._call(SERVICE_SET_TEMPERATURE, self._temp_data(step["temp"]))
-        if step.get("fan") is not None and (mode := self._fan_mode(step["fan"])):
-            await self._call(SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: mode})
+        if fan:
+            await self._call(SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: fan})
 
     async def async_adjust(self, change: dict[str, Any], step_minutes: int | None) -> None:
         """A change from the controls: any of hvac_mode, preset_mode, temperature, fan (a percentage) or fan_mode.

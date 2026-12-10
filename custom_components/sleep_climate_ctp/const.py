@@ -15,6 +15,10 @@ OURA_API: Final = "https://api.ouraring.com/v2/usercollection/"
 
 # Where the nights come from, picked at setup (entry data). Entries from before there was a choice are Oura.
 CONF_PROVIDER: Final = "provider"
+CONF_ACCOUNT: Final = "account"  # the sleep-data account's id (the entry's unique id stays the first one's)
+CONF_AI_NIGHTS: Final = "ai_nights"  # recent nights the AI biorhythm reads
+AI_NIGHTS_CHOICES: Final = (14, 24, 34)
+DEFAULT_AI_NIGHTS: Final = 14
 PROVIDER_OURA: Final = "oura"
 PROVIDER_GOOGLE_HEALTH: Final = "google_health"
 PROVIDER_GOOGLE_FIT: Final = "google_fit"

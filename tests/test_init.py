@@ -1051,3 +1051,134 @@ async def test_step_sent_again_every_5_minutes(hass: HomeAssistant, entry, freez
     await five_minutes()
     assert len(temps) == n and len(modes) == m  # never turned back on
     assert hass.states.get(sw).state == "off"
+
+
+async def test_change_on_the_bed_holds_like_the_controls(hass: HomeAssistant, entry,
+                                                         freezer: FrozenDateTimeFactory) -> None:
+    """A new target set on the bed's own app or remote holds for the step running now (not set back by the 5-minute
+    resend); the next step is set as planned. Right after a step is sent, a different target is the bed catching
+    up, not a change."""
+    temps = async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    sw = switch_id(hass)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": sw}, blocking=True)
+    await hass.async_block_till_done()
+    fake_bed(hass, "heat")
+
+    def bed_at(temp: float) -> None:
+        s = hass.states.get(BED)
+        hass.states.async_set(BED, s.state, {**s.attributes, "temperature": temp})
+
+    bed_at(90)  # the ease-down step
+    await hass.async_block_till_done()
+    freezer.tick(dt.timedelta(minutes=60))  # the deep-sleep hours (80°)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert temps[-1].data["temperature"] == 80
+
+    bed_at(80)
+    await hass.async_block_till_done()
+    bed_at(90)  # within a minute of the step being sent: the bed's old target showing for a moment
+    await hass.async_block_till_done()
+    freezer.tick(dt.timedelta(minutes=5, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert temps[-1].data["temperature"] == 80  # set back: it wasn't a change
+
+    bed_at(80)
+    await hass.async_block_till_done()
+    bed_at(86)  # the Eight Sleep app
+    await hass.async_block_till_done()
+    n = len(temps)
+    for _ in range(3):
+        freezer.tick(dt.timedelta(minutes=5, seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert len(temps) == n  # 86° holds
+
+    sched = entry.runtime_data.runner.run["schedule"]
+    i = entry.runtime_data.runner.run["index"]
+    freezer.move_to(dt.datetime.fromisoformat(sched[i]["end"]) + dt.timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert temps[-1].data["temperature"] == sched[i + 1]["temp"]  # the next step, as planned
+    n = len(temps)
+    freezer.tick(dt.timedelta(minutes=5, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(temps) == n + 1  # and resent again
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_change_where_the_nights_come_from(hass: HomeAssistant, entry, hass_client_no_auth,
+                                                 aioclient_mock: AiohttpClientMocker) -> None:
+    """Reconfigure: from Oura to Google Health with a new sign-in. Same entry and entities (the card and automations
+    keep working), settings kept, the Oura nights dropped (read afresh from Google), and a later sign-in again
+    checks against the new account."""
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator._sleeps  # Oura's nights
+    coordinator._save_history()
+    await hass.async_block_till_done()
+    await coordinator._store.async_save({"day": None, "sleeps": coordinator._sleeps, "account": coordinator._account})
+    switch_before, options_before = switch_id(hass), dict(entry.options)
+    await _google_credential(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["step_id"] == "reconfigure"
+    assert result["description_placeholders"]["provider"].startswith("Oura")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"provider": "google_health"})
+    assert result["type"] == "external" and result["url"].startswith(GOOGLE_AUTHORIZE)
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": "https://example.com/auth/external/callback"})
+    client = await hass_client_no_auth()
+    await client.get(f"/auth/external/callback?code=abcd&state={state}")
+    aioclient_mock.post(GOOGLE_TOKEN, json={"refresh_token": "r2", "access_token": "a2", "type": "Bearer",
+                                            "expires_in": 3599})
+    mock_google_health(aioclient_mock)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+    assert entry.data["provider"] == "google_health" and entry.data["account"] == "google_health-777"
+    assert entry.data["auth_implementation"] == "google_login" and entry.data["token"]["refresh_token"] == "r2"
+    assert entry.unique_id == "oura-user-1" and switch_id(hass) == switch_before
+    assert dict(entry.options) == options_before
+    assert not entry.runtime_data.coordinator._sleeps  # Google has none yet; Oura's aren't kept
+
+    # Signing in again (expired) checks the Google account now, not the first Oura one.
+    flow = hass.config_entries.flow
+    result = await entry.start_reauth_flow(hass)
+    result = await flow.async_configure(result["flow_id"], {})
+    state = config_entry_oauth2_flow._encode_jwt(
+        hass, {"flow_id": result["flow_id"], "redirect_uri": "https://example.com/auth/external/callback"})
+    await client.get(f"/auth/external/callback?code=efgh&state={state}")
+    result = await flow.async_configure(result["flow_id"])
+    assert result["type"] == "abort" and result["reason"] == "reauth_successful"
+
+
+async def test_ai_reads_14_24_or_34_nights(hass: HomeAssistant, entry) -> None:
+    """Pop-up and AI: how many recent nights the AI biorhythm reads; a new choice asks for a new design."""
+    from custom_components.sleep_climate_ctp.engine import ai_program, planner
+
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.ai_nights == 14
+    key = coordinator._settings_key()
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "summary"})
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["ai_nights"].default() == "14"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {
+        "popup": True, "popup_to": "starter", "ai_nights": "34"})
+    assert result["type"] == "menu"
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data.coordinator
+    assert entry.options["ai_nights"] == 34 and coordinator.ai_nights == 34
+    assert coordinator._settings_key() != key
+
+    nights = planner.nights_by_day(list(coordinator._sleeps.values()))
+    assert len(nights) > 34
+    lines = {n: ai_program.prompt("Alex", nights, {}, coordinator.profile(), [], "en", recent_nights=n)
+             for n in (14, 34)}
+    days = [n["day"] for n in nights]
+    assert days[-34] in lines[34] and days[-34] not in lines[14] and days[-14] in lines[14]
