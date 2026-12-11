@@ -170,6 +170,11 @@ class NightRunner:
         steps = plan["steps"] if fresh else normal
         end, kind = program.resolve_end(mornings, now, length)
         normal_end, _ = program.resolve_end(fallback, now, length)
+        ramp = o.get(CONF_WAKE_RAMP) or []
+        planned_end = end
+        if ramp:  # the ramp is done by the start of the wake-up window (program.window_start)
+            end = program.window_start(o.get(CONF_MORNINGS), now, end, kind)
+            normal_end = program.window_start(o.get(CONF_MORNINGS), now, normal_end, kind)
         if kind in ("day", "lie_in"):
             # A daytime start (a nap, a night shift) or a lie-in (started less than an hour before the morning's
             # wake-up) runs the sleeper's usual time in bed; "normal" compares like with like: the same length, so only
@@ -193,11 +198,11 @@ class NightRunner:
         changes = list(ai["changes"]) if ai else list(plan["changes"]) if fresh else []
         # The sleeper's own wake-up ramp replaces the before-waking and wake phases of whichever program runs; the
         # rules' changes to those two phases alone don't happen then, so they aren't listed.
-        ramp = o.get(CONF_WAKE_RAMP) or []
         if ramp:
             steps, normal = program.apply_ramp(steps, ramp), program.apply_ramp(normal, ramp)
             changes = [c for c in changes if not (c.get("steps") and set(c["steps"]) <= {"prewake", "wake"})]
-        ch = (mornings.get(kind) or {}).get("change") if fresh else None
+        # The rule's own wake-up note ("best" / "sleep_target"), unless the ramp moved the end to the window start.
+        ch = (mornings.get(kind) or {}).get("change") if fresh and end == planned_end else None
         if ch:
             tm = _ampm(end)
             changes.append(dict(ch, short=ch["short"].replace("{time}", tm), why=ch["why"].replace("{time}", tm)))

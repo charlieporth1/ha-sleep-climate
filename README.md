@@ -218,7 +218,9 @@ saves it and brings you back to the list; close the window when you're done.
   by phase), or the AI biorhythm (a fully custom night from your sleep data; offered once an AI task is set up, and it
   asks before sending anything). The first two are fine-tuned each night from your sleep data.
 - **Wake-up ramp:** your own warming before the wake-up time, up to four steps in order, the last one ending at the
-  wake-up time (for example 87° for 60 min, 95° for 120 min, then 110° for 30 min: 3 h 30 min of warming). It replaces
+  wake-up time (for example 87° for 60 min, 95° for 120 min, then 110° for 30 min: 3 h 30 min of warming). With a
+  ramp, the night ends at the **start of your wake-up window** (the Mornings page's earliest time), so the warmest
+  step is done before you might get up, whichever rule picks the morning; "A fixed time" keeps its time. It replaces
   the program's "before waking" and "wake" steps, whichever program runs; the nightly rules' changes to those two
   steps don't apply then. Each step must be within the bed's own range. On a late start the ramp's coolest steps
   give up their time first. Leave every step empty for none.

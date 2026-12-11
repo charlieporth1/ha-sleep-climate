@@ -154,3 +154,22 @@ def test_validate_ramp():
                 [{"temp": 90, "minutes": 200}, {"temp": 95, "minutes": 200}]):
         with pytest.raises(ValueError):
             program.validate_ramp(bad)
+
+
+def test_window_start_ends_the_ramp_at_the_earliest_wake_up() -> None:
+    tz = ZoneInfo("America/Chicago")
+    now = dt.datetime(2026, 12, 10, 21, 0, tzinfo=tz)  # Thursday 9 PM
+    end = dt.datetime(2026, 12, 11, 8, 35, tzinfo=tz)  # the usual wake-up from sleep history
+    rules = {"weekday": {"type": "usual", "earliest": "07:30", "latest": "08:30"}}
+    assert program.window_start(rules, now, end, "weekday") == end.replace(hour=7, minute=30)
+    assert program.window_start({"weekday": {"type": "best", "earliest": "06:00", "latest": "07:00"}},
+                                now, end.replace(hour=6, minute=50), "weekday") == end.replace(hour=6, minute=0)
+    # Old saves without times: the window the Mornings page shows (06:00 on weekdays).
+    assert program.window_start({"weekday": {"type": "usual"}}, now, end, "weekday") == end.replace(hour=6, minute=0)
+    # A fixed time is the wake-up; a window starting after the end never makes the night longer; day starts keep theirs.
+    assert program.window_start({"weekday": {"type": "fixed", "time": "08:35", "earliest": "06:00"}},
+                                now, end, "weekday") == end
+    assert program.window_start({"weekday": {"type": "usual", "earliest": "09:00"}}, now, end, "weekday") == end
+    assert program.window_start(rules, now, end, "day") == end
+    # Started after the window began (a late night): the planned end.
+    assert program.window_start(rules, end.replace(hour=7, minute=40), end, "weekday") == end

@@ -254,7 +254,7 @@
       },
       "wake_up": {
         "title": "Wake-up ramp",
-        "description": "Warm the bed up in steps before you wake. Steps run in order and the last one ends at your wake-up time: for example 87° for 60 min, then 95° for 120 min, then 110° for 30 min is 3 h 30 min of warming. They replace the program's own \"before waking\" and \"wake\" steps, whichever program runs (recommended, your biorhythm or the AI). Leave every step empty for none.\n\n{now}\n\n{error}",
+        "description": "Warm the bed up in steps before you wake. Steps run in order and the last one ends at the start of your wake-up window (the earliest time on the Mornings page; with \"A fixed time\", that time): for example 87° for 60 min, then 95° for 120 min, then 110° for 30 min is 3 h 30 min of warming. They replace the program's own \"before waking\" and \"wake\" steps, whichever program runs (recommended, your biorhythm or the AI). Leave every step empty for none.\n\n{now}\n\n{error}",
         "data": {
           "step1_temp": "Step 1: temperature",
           "step1_minutes": "Step 1: minutes",

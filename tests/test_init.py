@@ -903,6 +903,32 @@ async def test_wake_up_ramp(hass: HomeAssistant, entry, freezer: FrozenDateTimeF
     assert "wake_ramp" not in entry.options
 
 
+async def test_wake_up_ramp_ends_at_the_start_of_the_wake_up_window(
+        hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    """With a wake-up ramp, the night ends at the window's earliest time (not the usual or best wake-up later in it),
+    so the warmest step is done before you might get up."""
+    s = hass.states.get(BED)
+    hass.states.async_set(BED, s.state, {**s.attributes, "max_temp": 110})
+    hass.config_entries.async_update_entry(entry, options={
+        **entry.options,
+        "mornings": {"weekday": {"type": "best", "earliest": "05:45", "latest": "07:00"},
+                     "weekend": {"type": "usual", "earliest": "07:30", "latest": "09:00"}},
+        "wake_ramp": [{"temp": 87, "minutes": 60}, {"temp": 95, "minutes": 120}, {"temp": 110, "minutes": 30}]})
+    await hass.async_block_till_done()
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    events = []
+    hass.bus.async_listen("sleep_climate_ctp_started", events.append)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
+    await hass.async_block_till_done()
+    end = dt.datetime.fromisoformat(events[0].data["end"])
+    assert (end.hour, end.minute) == (5, 45)
+    sched = events[0].data["schedule"]
+    assert [(x["temp"], x["minutes"]) for x in sched[-3:]] == [(87, 60), (95, 120), (110, 30)]
+    assert sched[-1]["end"] == events[0].data["end"]
+
+
 async def test_settings_saved_during_a_run_apply_to_it(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
     """Saving settings mid-night reloads the sleeper; the run carries on with the new settings (same start, steps
     already over stay over), not the schedule it started with."""

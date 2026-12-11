@@ -204,6 +204,25 @@ def fallback_mornings(rules: dict[str, Any] | None, length: int) -> dict[str, An
     return out
 
 
+# The wake-up window each Mornings page shows until other times are saved.
+DEFAULT_TIMES = {"weekday": ("06:00", "07:00"), "weekend": ("07:30", "09:00")}
+
+
+def window_start(rules: dict[str, Any] | None, now: dt.datetime, end: dt.datetime, kind: str) -> dt.datetime:
+    """With a wake-up ramp, the night ends at the start of that morning's wake-up window, so the whole ramp (the
+    warmest step last) is done by the earliest time you might get up. "A fixed time" keeps its time; a window start
+    already past (or within 5 minutes) keeps `end`."""
+    if kind not in ("weekday", "weekend"):
+        return end
+    rule = (rules or {}).get(kind) or {"type": "usual"}
+    if rule.get("type") == "fixed":
+        return end
+    start = _at(end, rule.get("earliest") or DEFAULT_TIMES[kind][0])
+    if start > end:  # the window began the day before? (an end after midnight, a window before it): keep `end`
+        return end
+    return start if start > now + dt.timedelta(minutes=5) else end
+
+
 RAMP_MAX_STEPS = 4
 RAMP_MAX_MIN = 360  # the whole wake-up ramp: at most 6 hours
 

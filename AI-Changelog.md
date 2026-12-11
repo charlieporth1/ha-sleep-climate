@@ -4,6 +4,20 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.9.1 (2026-12-11): the wake-up ramp ends at the start of the wake-up window
+
+**Request:** make the ramp-up start at the beginning of the wake-up time (in AI mode, the 110° step was due at
+8:05 AM for an 8:35 AM "usual" wake-up, and the bed was switched off at 8:00 before it ran).
+
+- **With a wake-up ramp, the night ends at the wake-up window's earliest time** (`engine/program.py`
+  `window_start`, `runner.py`): the whole ramp, warmest step last, is done by the earliest time you might get up,
+  whatever picked the morning (your usual wake-up, the best time, the sleep target, or the AI mode's plan). "A fixed
+  time" keeps its time; a window starting after the planned end never makes the night longer; old saves without
+  times use the window the Mornings page shows (6:00 AM weekdays, 7:30 AM weekends). The rule's own wake-up note
+  is left out when the ramp moved the end.
+- Tests: `test_window_start_ends_the_ramp_at_the_earliest_wake_up`,
+  `test_wake_up_ramp_ends_at_the_start_of_the_wake_up_window`.
+
 ## 0.9.0 (2026-12-10): change the sleep-data source any time; 14, 24 or 34 nights for the AI; app changes hold
 
 **Requests:** make app changes hold too, like the card; let the health provider be changed at any time; let the

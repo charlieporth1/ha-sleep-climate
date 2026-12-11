@@ -72,7 +72,6 @@ from .providers import (
 )
 
 KINDS = ("weekday", "weekend")
-DEFAULT_TIMES = {"weekday": ("06:00", "07:00"), "weekend": ("07:30", "09:00")}
 DEFAULT_FAN = 35
 
 
@@ -192,7 +191,7 @@ def _mornings_schema(current: dict[str, Any] | None) -> dict:
     schema: dict = {}
     for kind in KINDS:
         rule = (current or {}).get(kind) or {}
-        lo, hi = DEFAULT_TIMES[kind]
+        lo, hi = program.DEFAULT_TIMES[kind]
         schema[vol.Required(f"{kind}_rule", default=rule.get("type", "best"))] = SelectSelector(
             SelectSelectorConfig(options=RULES, translation_key="rule", mode=SelectSelectorMode.DROPDOWN))
         schema[vol.Required(f"{kind}_earliest", default=rule.get("earliest", lo))] = TimeSelector()
@@ -215,7 +214,7 @@ def _mornings(user: dict[str, Any]) -> dict[str, Any]:
 def _shown_times(current: dict[str, Any] | None, kind: str) -> tuple[str, str]:
     """The times the Mornings page showed for `kind` (as _mornings_schema fills them in)."""
     rule = (current or {}).get(kind) or {}
-    lo, hi = DEFAULT_TIMES[kind]
+    lo, hi = program.DEFAULT_TIMES[kind]
     return _hhmm(rule.get("earliest", lo)), _hhmm(rule.get("latest", rule.get("time", hi)))
 
 
