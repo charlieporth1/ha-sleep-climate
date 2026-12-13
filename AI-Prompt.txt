@@ -38,6 +38,15 @@ Can you make it so the health provider can be changed at any time
 
 Can you also make it so the health data can be choosen for 14. 24 or 34 days
 
+The morning ramp up heat did not apply in AI mode
+
+make it so the ram up is started at the begging of the wakeup time
+
+can you figure out why the cycle didnt complete  
+
+Can you add a auto resume if the cycle doesn't complete
+
+
 
 ## 
 # agy   --dangerously-skip-permissions
