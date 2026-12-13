@@ -75,5 +75,6 @@ BASELINE_DAYS: Final = 150  # nights the nightly plan looks at
 EVENT_STARTED: Final = f"{DOMAIN}_started"
 EVENT_FINISHED: Final = f"{DOMAIN}_finished"
 EVENT_NOTE: Final = f"{DOMAIN}_note"
-OFF_GRACE_S: Final = 30  # off this long while a program runs = switched off by hand
+OFF_GRACE_S: Final = 30  # off this long while a program runs = switched off (by hand: the program ends)
+MAX_RESUMES: Final = 12  # an automation switching the bed off more often than this in a night ends the program
 UNAVAILABLE_WAIT_S: Final = 180

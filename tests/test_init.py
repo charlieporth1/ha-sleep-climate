@@ -8,12 +8,13 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow, entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
+    async_capture_events,
     async_fire_time_changed,
     async_mock_service,
 )
@@ -27,6 +28,7 @@ from custom_components.sleep_climate_ctp.const import (
     GOOGLE_HEALTH_API,
     GOOGLE_HEALTH_SCOPES,
     GOOGLE_TOKEN,
+    MAX_RESUMES,
     OAUTH2_AUTHORIZE,
     OAUTH2_TOKEN,
     OURA_API,
@@ -53,12 +55,12 @@ def mock_oura(aioclient_mock: AiohttpClientMocker, today: dt.date) -> None:
     aioclient_mock.get(OURA_API + "personal_info", json={"id": "oura-user-1"})
 
 
-def fake_bed(hass: HomeAssistant, state: str = "off") -> None:
+def fake_bed(hass: HomeAssistant, state: str = "off", context: Context | None = None, temp: float = 80) -> None:
     hass.states.async_set(BED, state, {
         "hvac_modes": ["off", "heat"], "preset_modes": ["Turbo"], "supported_features": 25,
         "fan_modes": [f"{p}%" for p in range(5, 101, 5)],
-        "min_temp": 66, "max_temp": 109, "temperature": 80,
-    })
+        "min_temp": 66, "max_temp": 109, "temperature": temp,
+    }, context=context)
 
 
 @pytest.mark.usefixtures("current_request_with_host", "setup_credentials")
@@ -1134,6 +1136,125 @@ async def test_change_on_the_bed_holds_like_the_controls(hass: HomeAssistant, en
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert len(temps) == n + 1  # and resent again
+
+
+async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, **delta) -> None:
+    freezer.tick(dt.timedelta(**delta))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _deep_sleep(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> tuple[list, list, list]:
+    """A program in its deep-sleep hours (80°), the bed on: (temperature calls, mode calls, finished events)."""
+    temps = async_mock_service(hass, "climate", "set_temperature")
+    modes = async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    done = async_capture_events(hass, "sleep_climate_ctp_finished")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
+    await hass.async_block_till_done()
+    fake_bed(hass, "heat")
+    await _tick(hass, freezer, minutes=60)
+    assert temps[-1].data["temperature"] == 80
+    return temps, modes, done
+
+
+def _automation(hass: HomeAssistant) -> Context:
+    """An automation running now."""
+    ctx = Context()
+    hass.bus.async_fire("automation_triggered", {"name": "Turn off bed", "entity_id": "automation.off"}, context=ctx)
+    return ctx
+
+
+async def test_automation_switching_the_bed_off_resumes(hass: HomeAssistant, entry,
+                                                        freezer: FrozenDateTimeFactory) -> None:
+    """Back on after the grace period with the step running now; tried again every 5 minutes until it is on."""
+    temps, modes, done = await _deep_sleep(hass, freezer)
+    runner = entry.runtime_data.runner
+    end = runner.run["end"]
+    n, m = len(temps), len(modes)
+    fake_bed(hass, "off", _automation(hass))
+    await hass.async_block_till_done()
+    assert len(modes) == m  # not before the grace period
+    await _tick(hass, freezer, seconds=31)
+    assert runner.running and runner.run["resumed"] == 1 and runner.run["end"] == end
+    assert modes[-1].data["hvac_mode"] == "heat" and len(modes) == m + 1
+    assert len(temps) == n + 1 and temps[-1].data["temperature"] == 80
+
+    await _tick(hass, freezer, minutes=5, seconds=1)  # still off: again
+    assert len(modes) == m + 2 and runner.run["resumed"] == 1
+
+    fake_bed(hass, "heat")
+    await hass.async_block_till_done()
+    fake_bed(hass, "off")  # now the bed's app or remote
+    await _tick(hass, freezer, seconds=31)
+    assert not runner.running and len(modes) == m + 2
+    assert [e.data["reason"] for e in done] == ["switched off by hand"]
+
+
+async def test_automation_off_reported_late_resumes(hass: HomeAssistant, entry,
+                                                    freezer: FrozenDateTimeFactory) -> None:
+    """A cloud bed's off without the automation's context: traced by the automation's call for this bed."""
+    _, modes, _ = await _deep_sleep(hass, freezer)
+    runner = entry.runtime_data.runner
+    await hass.services.async_call("climate", "set_hvac_mode", {"entity_id": [BED], "hvac_mode": "off"},
+                                   blocking=True, context=_automation(hass))
+    await _tick(hass, freezer, seconds=15)
+    fake_bed(hass, "off")
+    await _tick(hass, freezer, seconds=31)
+    assert runner.running and modes[-1].data["hvac_mode"] == "heat"
+
+
+async def test_persons_off_still_ends(hass: HomeAssistant, entry, hass_admin_user,
+                                      freezer: FrozenDateTimeFactory) -> None:
+    """A person in Home Assistant wanting the bed off while it is being switched back on: the program ends."""
+    _, modes, done = await _deep_sleep(hass, freezer)
+    runner = entry.runtime_data.runner
+    fake_bed(hass, "off", _automation(hass))
+    await _tick(hass, freezer, seconds=31)
+    assert runner.running
+    await hass.services.async_call("climate", "set_hvac_mode", {"entity_id": BED, "hvac_mode": "off"},
+                                   blocking=True, context=Context(user_id=hass_admin_user.id))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not runner.running and modes[-1].data["hvac_mode"] == "off"
+    assert [e.data["reason"] for e in done] == ["switched off by hand"]
+
+
+async def test_resume_limit(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    _, _, done = await _deep_sleep(hass, freezer)
+    runner = entry.runtime_data.runner
+    for i in range(MAX_RESUMES):
+        fake_bed(hass, "off", _automation(hass))
+        await _tick(hass, freezer, seconds=31)
+        assert runner.running and runner.run["resumed"] == i + 1
+        fake_bed(hass, "heat")
+        await hass.async_block_till_done()
+    fake_bed(hass, "off", _automation(hass))
+    await _tick(hass, freezer, seconds=31)
+    assert not runner.running
+    assert [e.data["reason"] for e in done] == ["switched off by an automation"]
+
+
+async def test_automation_off_at_the_end_is_finished(hass: HomeAssistant, entry,
+                                                     freezer: FrozenDateTimeFactory) -> None:
+    _, _, done = await _deep_sleep(hass, freezer)
+    runner = entry.runtime_data.runner
+    freezer.move_to(dt.datetime.fromisoformat(runner.run["end"]) - dt.timedelta(seconds=90))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    fake_bed(hass, "off", _automation(hass))
+    await _tick(hass, freezer, seconds=31)
+    assert not runner.running and [e.data["reason"] for e in done] == ["finished"]
+
+
+async def test_resume_keeps_the_held_temperature(hass: HomeAssistant, entry,
+                                                 freezer: FrozenDateTimeFactory) -> None:
+    temps, _, _ = await _deep_sleep(hass, freezer)
+    await _tick(hass, freezer, minutes=3)
+    fake_bed(hass, "heat", temp=86)  # set on the bed's app
+    await hass.async_block_till_done()
+    fake_bed(hass, "off", _automation(hass), temp=86)
+    await _tick(hass, freezer, seconds=31)
+    assert temps[-1].data["temperature"] == 86
 
 
 @pytest.mark.usefixtures("current_request_with_host")

@@ -2,7 +2,8 @@
 
 Start: tonight's steps from the plan (or the normal program when there's no fresh plan), fitted so the program ends at
 the morning's wake-up time; fires sleep_climate_started with the schedule (for cards and notifications).
-While it runs: each step is sent to the device at its time. The device switched off by hand for 30 s ends the program.
+While it runs: each step is sent to the device at its time. The device switched off by hand for 30 s ends the program;
+switched off by an automation, it is switched back on and the program carries on.
 The run is saved, so it carries on after a Home Assistant restart. Settings saved during a run (which reload the
 sleeper) apply to it at once: the rest of the night is rebuilt with them.
 """
@@ -13,12 +14,13 @@ import datetime as dt
 import hashlib
 import json
 import logging
+from collections import deque
 from collections.abc import Callable
 from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import EVENT_CALL_SERVICE, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import (
@@ -44,6 +46,7 @@ from .const import (
     EVENT_FINISHED,
     EVENT_NOTE,
     EVENT_STARTED,
+    MAX_RESUMES,
     OFF_GRACE_S,
     PLAN_FRESH_HOURS,
     UNAVAILABLE_WAIT_S,
@@ -66,6 +69,9 @@ RESEND = dt.timedelta(minutes=5)
 # Within this long of a step being sent, the bed showing its old target again is the bed catching up (a cloud bed can
 # report the old target for a moment), not someone changing it.
 SETTLE = dt.timedelta(minutes=2)
+# The bed going off within this long of a call that switches it off is that call's doing (a cloud bed takes a while).
+OFF_CALL = dt.timedelta(seconds=60)
+EVENT_AUTOMATION_TRIGGERED = "automation_triggered"  # homeassistant.components.automation's
 # Settings that don't change the night itself (who gets the pop-up, which AI writes the note).
 NOT_THE_NIGHT = (CONF_AI_TASK, CONF_POPUP, CONF_POPUP_PEOPLE, CONF_POPUP_TO)
 
@@ -124,6 +130,14 @@ class NightRunner:
         # The controls changed the bed during the step running now: not sent again over that (until the next step
         # or Back to plan).
         self._held = False
+        # Which automations ran during the program, and who last called for the bed to be off (an automation?, when):
+        # an automation switching the bed off doesn't end the program.
+        self._unsub_calls: list[CALLBACK_TYPE] = []
+        self._automations: deque[str] = deque(maxlen=200)  # their context ids
+        self._off_call: tuple[bool, dt.datetime] | None = None
+        self._off_by_automation = False  # the bed's last switch-off
+        self._held_temp: float | None = None  # what a held change had the bed at when it went off
+        self._resuming = False  # being switched back on, not seen on yet
 
     # ----- for entities -----
     @property
@@ -340,13 +354,15 @@ class NightRunner:
         (same start time), so steps already over stay over and the rest follow the new settings. Who started it, its
         note and its studies stay."""
         fresh = self.preview(dt_util.parse_datetime(saved["started"]))
-        keep = {k: saved.get(k) for k in ("started_by", "note", "note_refs", "studies", "note_pending")}
+        keep = {k: saved.get(k) for k in ("started_by", "note", "note_refs", "studies", "note_pending", "resumed")}
         # index None: the step running now is sent again (the new settings), and isn't compared with the old plan.
         return {**fresh, **keep, "index": None}
 
     def _begin(self) -> None:
         self._unsub_state = async_track_state_change_event(self.hass, self.device.entity_id, self._state_changed)
         self._unsub_resend = async_track_time_interval(self.hass, self._resend, RESEND)
+        self._unsub_calls = [self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._service_called),
+                             self.hass.bus.async_listen(EVENT_AUTOMATION_TRIGGERED, self._automation_ran)]
         self._plan_from(0)
         self._notify()
 
@@ -369,6 +385,7 @@ class NightRunner:
         if self._off_timer:
             self._off_timer()
             self._off_timer = None
+        self._stop_watching_calls()
         run, self.run = self.run, None
         await self._store.async_remove()
         await self._remember(run, reason)
@@ -394,6 +411,16 @@ class NightRunner:
         if self._off_timer:
             self._off_timer()
             self._off_timer = None
+        self._stop_watching_calls()
+
+    @callback
+    def _stop_watching_calls(self) -> None:
+        for unsub in self._unsub_calls:
+            unsub()
+        self._unsub_calls = []
+        self._automations.clear()
+        self._off_call = self._held_temp = None
+        self._off_by_automation = self._resuming = False
 
     # ----- the controls -----
     def _step_left(self) -> tuple[dict[str, Any] | None, int | None]:
@@ -411,6 +438,7 @@ class NightRunner:
         _, left = self._step_left()
         if self.running:
             self._held = True
+            self._held_temp = change.get("temperature", self._held_temp)  # kept if the bed is being switched back on
         await self.device.async_adjust(change, left)
 
     async def async_back_to_plan(self) -> None:
@@ -520,6 +548,7 @@ class NightRunner:
         end = dt_util.parse_datetime(step["end"])
         self._unsent = i
         self._held = False
+        self._held_temp = None
         for attempt in range(1, STEP_ATTEMPTS + 1):
             try:
                 if not await self.device.async_wait_available(UNAVAILABLE_WAIT_S):
@@ -552,11 +581,13 @@ class NightRunner:
     def _resend(self, _now: dt.datetime) -> None:
         """Every RESEND: the step running now, sent again. Not while the bed is off (switched off by hand ends the
         program; never turn it back on) or can't be reached, not over a change from the controls, and not while a
-        step is being sent."""
-        if not self.running or self._held or (self._task is not None and not self._task.done()):
+        step is being sent. A bed an automation switched off, still not back on, is tried again."""
+        if not self.running or (self._task is not None and not self._task.done()):
+            return
+        if (self._held or self.device.is_off) and not self._resuming:
             return
         i = self.run.get("index")
-        if i is None or i >= len(self.run["schedule"]) or not self.device.available or self.device.is_off:
+        if i is None or i >= len(self.run["schedule"]) or not self.device.available:
             return
         self._start(self._send_again(i))
 
@@ -564,6 +595,8 @@ class NightRunner:
         step, left = self._step_left()
         if step is None or not self.running or self.run.get("index") != i:
             return
+        if self._held and self._held_temp is not None:  # resuming: back to the change that was holding
+            step = dict(step, temp=self._held_temp)
         try:
             await self.device.async_apply(step, left, last=i == len(self.run["schedule"]) - 1)
             if self._unsent == i:
@@ -573,8 +606,45 @@ class NightRunner:
         except Exception:  # noqa: BLE001 - tried again in RESEND; the next step is sent as planned either way
             _LOGGER.debug("%s: couldn't send step %s again", self.entry.title, step["key"], exc_info=True)
 
-    # ----- switched off by hand -----
-    # Off for OFF_GRACE_S (not a blip while a Bluetooth link reconnects or the device changes mode) ends the program.
+    # ----- switched off -----
+    # Off for OFF_GRACE_S (not a blip while a Bluetooth link reconnects or the device changes mode) ends the program,
+    # unless an automation did it: then the bed is switched back on and the program carries on. Anything that can't be
+    # traced to an automation (the bed's app or remote) counts as by hand: never heat a bed someone switched off.
+    @callback
+    def _automation_ran(self, event: Event) -> None:
+        self._automations.append(event.context.id)
+
+    def _is_automation(self, context: Context) -> bool:
+        """Whether an automation did this, not a person (in Home Assistant, an app or a voice assistant)."""
+        if context.user_id is not None:
+            return False
+        if context.id in self._automations:
+            return True
+        # An automation that was already running when the program started.
+        if any(s.context.id == context.id for s in self.hass.states.async_all("automation")):
+            self._automations.append(context.id)
+            return True
+        return False
+
+    @callback
+    def _service_called(self, event: Event) -> None:
+        """Who last called for this bed to be off: a cloud bed can report it off later, without saying who did it."""
+        data = event.data.get("service_data") or {}
+        automation = self._is_automation(event.context)
+        service = event.data.get("service")
+        if service != "turn_off" and not (service == "set_hvac_mode" and data.get("hvac_mode") == "off"):
+            return
+        ids = data.get("entity_id") or []
+        if self.device.entity_id not in ([ids] if isinstance(ids, str) else ids):
+            return
+        self._off_call = (automation, dt_util.utcnow())
+        if automation or not self.running:
+            return
+        self._off_by_automation = False  # already off, and now a person wants it off: the grace period ends it
+        if self._resuming:
+            self._cancel()
+            self._start(self._finish("switched off by hand", turn_off=True))
+
     @callback
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         new, old = event.data["new_state"], event.data["old_state"]
@@ -587,11 +657,18 @@ class NightRunner:
                 self._start(self._run_step(i))
         self._changed_on_bed(new, old)
         if new is None or new.state != "off" or not self.running:
+            if new is not None and new.state not in ("off", STATE_UNAVAILABLE, STATE_UNKNOWN):
+                self._resuming = False
             if self._off_timer and new is not None and new.state != "off":
                 self._off_timer()
                 self._off_timer = None
             return
-        if not self._off_timer:
+        if not self._off_timer and not self._resuming:
+            call = self._off_call
+            self._off_by_automation = self._is_automation(new.context) or (
+                new.context.user_id is None and call is not None and call[0] and dt_util.utcnow() - call[1] < OFF_CALL)
+            if old is not None and old.state not in ("off", STATE_UNAVAILABLE, STATE_UNKNOWN):
+                self._held_temp = _target(old) if self._held else None
             self._off_timer = async_call_later(self.hass, OFF_GRACE_S, self._off_for_a_while)
 
     def _changed_on_bed(self, new, old) -> None:
@@ -620,4 +697,22 @@ class NightRunner:
         if self.running and self.device.is_off:
             # A device's own timer may end the last step a little early: that's the program finishing.
             near_end = dt_util.now() >= dt_util.parse_datetime(self.run["end"]) - dt.timedelta(minutes=2)
-            await self.async_stop("finished" if near_end else "switched off by hand", turn_off=False)
+            if near_end or not self._off_by_automation:
+                await self.async_stop("finished" if near_end else "switched off by hand", turn_off=False)
+            elif (self.run.get("resumed") or 0) >= MAX_RESUMES:
+                _LOGGER.warning("%s: an automation keeps switching the bed off (%s times tonight); program ended",
+                                self.entry.title, MAX_RESUMES + 1)
+                await self.async_stop("switched off by an automation", turn_off=False)
+            else:
+                await self._resume()
+
+    async def _resume(self) -> None:
+        """An automation switched the bed off before the program was over: back on, with the step running now. Tried
+        again every RESEND until the bed is on."""
+        self.run["resumed"] = (self.run.get("resumed") or 0) + 1
+        self._resuming = True
+        self._off_call = None  # dealt with: a switch-off from here on is a new one
+        _LOGGER.info("%s: an automation switched the bed off; switching it back on (%s of at most %s tonight)",
+                     self.entry.title, self.run["resumed"], MAX_RESUMES)
+        self._resend(dt_util.utcnow())
+        await self._store.async_save(self.run)

@@ -237,7 +237,8 @@ as they were).
 
 While a program runs, the step running now is sent to the bed again every 5 minutes, so a dropped command or a bed
 coming back from being unreachable is set as planned again. A change you make, from the card's controls or from the
-bed's own app or remote, holds until the next step (or **Back to plan**); it is never sent while the bed is off.
+bed's own app or remote, holds until the next step (or **Back to plan**); it is never sent while the bed is off
+(unless an automation switched it off: see below).
 
 ### It learns from you
 
@@ -264,11 +265,17 @@ your normal program changes; ignore it and nothing does. Tonight's plan keeps ad
 - **`sleep_climate_ctp_started`:** the summary, tonight's schedule, the normal schedule and the changes. Use it to build a
   notification or a chart.
 - **`sleep_climate_ctp_note`:** the AI's note for tonight, when one is written.
-- **`sleep_climate_ctp_finished`:** fired when the program ends, with the reason: finished, switched off by hand, or the
-  device couldn't be reached.
+- **`sleep_climate_ctp_finished`:** fired when the program ends, with the reason: finished, switched off by hand,
+  switched off by an automation (more than 12 times in a night), or the device couldn't be reached.
 
 **How a run behaves:**
-- Switching the bed off yourself (remote, app) for 30 seconds ends the program.
+- Switching the bed off yourself (remote, app, Home Assistant) for 30 seconds ends the program.
+- If a Home Assistant **automation** switches the bed off before the program is over, the program resumes by itself:
+  after 30 seconds the bed is switched back on at the step running now (or at the temperature you had set), and it is
+  tried again every 5 minutes until the bed is on. The program still ends at its planned time. After 12 resumes in a
+  night it gives up. An off that can't be traced to an automation counts as yours, so the bed never heats up again
+  after you switched it off. To end a night early from an automation, switch off the **Night program** switch instead
+  of the bed.
 - A run carries on after a Home Assistant restart.
 - If your sleep data source can't be reached, or the plan is more than 3 hours old, the bed runs your normal program.
 

@@ -4,6 +4,24 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.10.0 (2026-12-13): a program an automation cut short resumes by itself
+
+**Request:** add an auto resume if the cycle doesn't complete (an automation, "Turn Off 8 Sleep", had switched the bed
+off at 8:05 AM, before the wake-up ramp was over, and that ended the program).
+
+- **An automation's switch-off no longer ends the program** (`runner.py`): after the 30-second grace the bed is
+  switched back on with the step running now, and tried again every 5 minutes until it is on. A temperature set by
+  hand that was holding is kept. Within 2 minutes of the planned end it counts as finished, as before.
+- **How an automation is told from a person:** the context id of the bed's `off` state, or of the last call that
+  switched this bed off (within 60 s, for cloud beds that report it late), belongs to an automation and has no user.
+  Everything else (a person in Home Assistant, the card, the bed's app or remote) still ends the program, as does a
+  bed found off after a restart.
+- **At most 12 resumes a night** (`const.py` `MAX_RESUMES`), then the program ends with the new reason "switched off by
+  an automation" and a warning in the log.
+- Tests: `test_automation_switching_the_bed_off_resumes`, `test_automation_off_reported_late_resumes`,
+  `test_persons_off_still_ends`, `test_resume_limit`, `test_automation_off_at_the_end_is_finished`,
+  `test_resume_keeps_the_held_temperature`.
+
 ## 0.9.1 (2026-12-11): the wake-up ramp ends at the start of the wake-up window
 
 **Request:** make the ramp-up start at the beginning of the wake-up time (in AI mode, the 110° step was due at
