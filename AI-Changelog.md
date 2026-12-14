@@ -4,6 +4,11 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.10.2 (2026-12-14): passes HACS's own check
+
+- The drawings the icon and logo are made from (`icon.svg`, `logo.svg`) moved from `brand/` to `docs/brand/`. HACS
+  turns down an integration with files in `brand/` that Home Assistant does not use. Nothing else changed.
+
 ## 0.10.1 (2026-12-14): the card, the pop-up and the controls fit a phone
 
 **Request:** make the dashboards work on mobile.
