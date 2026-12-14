@@ -14,7 +14,7 @@
 //
 // The integration loads this file on every dashboard; there is no resource to add.
 
-const VERSION = "0.6.16";
+const VERSION = "0.6.17";
 const SVGNS = "http://www.w3.org/2000/svg";
 const PUBMED = /^https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\d+\/$/;
 const PREVIEW_REFRESH = 5 * 60e3;
@@ -38,11 +38,27 @@ function steps(list) {
   return (list || []).map((s) => ({ ...s, start: ms(s.start), end: ms(s.end), temp: Number(s.temp) })).filter((s) => s.end > s.start);
 }
 
+// Drawn at the size it is shown at (width = the box's own width in pixels), so its words stay readable on a phone.
+function drawChart(box, run, opts) {
+  const width = Math.round(box.clientWidth);
+  box._w = width;
+  box.innerHTML = chartSvg(run, { ...opts, width: width || 360 });
+}
+// Draws again when the box changes width: the phone was turned, or the dashboard laid out later than the card.
+function onWidth(box, draw) {
+  if (!window.ResizeObserver) return null;
+  // On the next frame: drawing inside the observer can change sizes again, which browsers report as an error.
+  const check = () => { const w = Math.round(box.clientWidth); if (w && w !== box._w) draw(); };
+  const ro = new ResizeObserver(() => requestAnimationFrame(check));
+  ro.observe(box);
+  return ro;
+}
+
 function chartSvg(run, { width = 360, height = 150, lang, now = true } = {}) {
   const tonight = steps(run.schedule), normal = steps(run.normal_schedule);
   const all = [...tonight, ...normal];
   if (!all.length) return "";
-  const pad = { l: 32, r: 8, t: 16, b: 20 };
+  const pad = { l: 34, r: 8, t: 16, b: 20 };
   const x0 = Math.min(...all.map((s) => s.start)), x1 = Math.max(...all.map((s) => s.end));
   const temps = all.map((s) => s.temp);
   const y0 = Math.min(...temps) - 2, y1 = Math.max(...temps) + 2;
@@ -57,12 +73,15 @@ function chartSvg(run, { width = 360, height = 150, lang, now = true } = {}) {
     svg += `<line x1="${pad.l}" x2="${width - pad.r}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/>`;
     svg += `<text x="${pad.l - 4}" y="${Y(v) + 3}" class="ax" text-anchor="end">${v}°</text>`;
   }
-  const hours = (x1 - x0) / 3600e3, every = hours > 9 ? 3 : hours > 5 ? 2 : 1;
+  const hours = (x1 - x0) / 3600e3, fit = (34 * hours) / (width - pad.l - pad.r);
+  const every = [1, 2, 3, 4, 6].find((n) => n >= fit && n >= (hours > 9 ? 3 : hours > 5 ? 2 : 1)) || 12;
+  // A label near an edge moves in, so all of it stays on the chart.
+  const inside = (x, txt) => { const half = txt.length * 3.2; return Math.max(half, Math.min(width - half, x)); };
   const h0 = new Date(x0); h0.setMinutes(0, 0, 0);
   for (let t = h0.getTime() + 3600e3; t < x1; t += 3600e3) {
     if (houseHour(t) % every) continue;
     const txt = clock(t, lang, { hour: "numeric" }).replace(/\s?([AP])M$/i, (_, a) => a.toLowerCase());
-    svg += `<text x="${X(t)}" y="${height - 5}" class="ax" text-anchor="middle">${esc(txt)}</text>`;
+    svg += `<text x="${inside(X(t), txt)}" y="${height - 5}" class="ax" text-anchor="middle">${esc(txt)}</text>`;
   }
   // Each step that differs from normal: shaded between the two temperatures, with the difference.
   tonight.forEach((s) => {
@@ -83,7 +102,7 @@ function chartSvg(run, { width = 360, height = 150, lang, now = true } = {}) {
   const nEnd = normal.length ? normal[normal.length - 1] : null, tEnd = tonight.length ? tonight[tonight.length - 1].end : null;
   if (run.plan_used && nEnd && tEnd && Math.abs(nEnd.end - tEnd) > 5 * 60e3) {
     svg += `<circle cx="${X(nEnd.end)}" cy="${Y(nEnd.temp)}" r="2.5" class="nend"/>`;
-    svg += `<text x="${X(nEnd.end)}" y="${Y(nEnd.temp) + 13}" class="ax" text-anchor="middle">${esc(t("normal_off"))}</text>`;
+    svg += `<text x="${inside(X(nEnd.end), t("normal_off"))}" y="${Y(nEnd.temp) + 13}" class="ax" text-anchor="middle">${esc(t("normal_off"))}</text>`;
   }
   const tNow = Date.now();
   if (now && tNow > x0 && tNow < x1) svg += `<line x1="${X(tNow)}" x2="${X(tNow)}" y1="${pad.t - 6}" y2="${height - pad.b}" class="nowl"/>`;
@@ -260,9 +279,11 @@ const STYLE = `
   .top .t { flex: 1; min-width: 0; }
   h2 { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.3; }
   .sub { color: var(--secondary-text-color); font-size: 13px; margin-top: 2px; line-height: 1.35; }
-  .gear { border: 0; background: none; color: var(--secondary-text-color); cursor: pointer; padding: 4px; border-radius: 50%;
-          line-height: 0; }
-  .go { display: block; width: 100%; margin: 12px 0 4px; padding: 11px; border: 0; border-radius: 12px; font: inherit;
+  .gear { border: 0; background: none; color: var(--secondary-text-color); cursor: pointer; padding: 0; border-radius: 50%;
+          line-height: 0; width: 44px; height: 44px; flex: none; margin: -10px -11px -10px 0;
+          display: flex; align-items: center; justify-content: center; }
+  .gear[hidden] { display: none; }
+  .go { display: block; width: 100%; margin: 12px 0 4px; padding: 11px; min-height: 44px; border: 0; border-radius: 12px; font: inherit;
         font-size: 15px; font-weight: 600; cursor: pointer; background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .go.stop { background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); color: var(--primary-text-color); }
   .go:disabled { opacity: .5; cursor: default; }
@@ -275,10 +296,10 @@ const STYLE = `
   .key .k4 { width: 12px; height: 10px; border-radius: 2px; background: var(--state-climate-cool-color, #2b9af9); opacity: .35; }
   svg { display: block; overflow: visible; }
   .grid { stroke: var(--divider-color); stroke-width: 1; }
-  .ax { fill: var(--secondary-text-color); font-size: 10px; font-family: inherit; }
+  .ax { fill: var(--secondary-text-color); font-size: 11px; font-family: inherit; }
   .normal { fill: none; stroke: var(--secondary-text-color); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: .8; }
   .tonight { fill: none; stroke: var(--state-climate-heat-color, #ff8100); stroke-width: 2.5; stroke-linejoin: round; }
-  .delta { font-size: 11px; font-weight: 600; font-family: inherit; }
+  .delta { font-size: 12px; font-weight: 600; font-family: inherit; }
   .delta.up { fill: var(--state-climate-heat-color, #ff8100); }
   .delta.down { fill: var(--state-climate-cool-color, #2b9af9); }
   .sh-warm { fill: var(--state-climate-heat-color, #ff8100); opacity: .16; }
@@ -311,17 +332,18 @@ const STYLE = `
   @keyframes sc-ai-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .aib, .aib::after, .aib svg { animation: none; } .aib::after { display: none; } }
   .aich li { margin: 4px 0; }
-  .aich .rf { font-size: 11px; }
+  .aich .rf { font-size: 12px; }
+  .aich .rf a { padding: 7px 0; }
   .aich a { color: var(--secondary-text-color); }
   .aifb { margin: 8px 0 0; font-size: 13px; }
   .ai.wait { color: var(--secondary-text-color); animation: sc-pulse 1.4s ease-in-out infinite; }
   @keyframes sc-pulse { 50% { opacity: .45; } }
-  .refs { font-size: 11px; line-height: 1.4; color: var(--secondary-text-color); margin: 6px 0 0; }
-  .refs a { color: inherit; }
+  .refs { font-size: 12px; line-height: 1.5; color: var(--secondary-text-color); margin: 6px 0 0; }
+  .refs a { color: inherit; padding: 7px 0; }  /* taller to the finger, the same to the eye */
   .ai sup { font-size: 9px; line-height: 0; margin-left: 1px; }
-  .ai sup a { color: var(--secondary-text-color); text-decoration: none; }
-  details { margin-top: 8px; font-size: 13px; }
-  summary { cursor: pointer; color: var(--secondary-text-color); }
+  .ai sup a { color: var(--secondary-text-color); text-decoration: none; padding: 10px 4px; margin: 0 -4px; }
+  details { margin-top: 2px; font-size: 13px; }
+  summary { padding: 13px 0; line-height: 18px; cursor: pointer; color: var(--secondary-text-color); }
   table { width: 100%; border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
   td { padding: 4px 0; border-bottom: 1px solid var(--divider-color); }
   td.r { text-align: right; }
@@ -347,9 +369,10 @@ const STYLE = `
   .lbl { font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; white-space: pre-line; }
   .chips { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .chips[hidden] { display: none; }
-  .chips button { flex: 1 1 0; min-width: 64px; height: 38px; border-radius: 12px; border: 0; cursor: pointer; font-size: 14px;
+  .chips button { flex: 1 1 0; min-width: max-content; white-space: nowrap; height: 44px; padding: 0 4px; border-radius: 12px; border: 0; cursor: pointer; font-size: 14px;
                   font-weight: 600; color: var(--primary-text-color);
                   background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+  .chips button::after { content: ""; display: block; width: 48px; } /* at least 56 px wide, more for a long name */
   .chips button.on { background: var(--state-climate-heat-color, #ff8100); color: #fff; }
   .chips button.on.m-cool, .chips button.on.m-dry, .chips button.on.m-fan_only { background: var(--state-climate-cool-color, #2b9af9); }
   .chips button.on.m-heat_cool, .chips button.on.m-auto { background: var(--state-climate-auto-color, #008000); }
@@ -357,7 +380,7 @@ const STYLE = `
   .chips button:disabled { opacity: .4; cursor: default; }
   .note { font-size: 12px; color: var(--secondary-text-color); margin: 10px 0 0; line-height: 1.4; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
-  .row button { flex: 1; padding: 10px; border: 0; border-radius: 12px; font-size: 14px; font-weight: 600; cursor: pointer;
+  .row button { flex: 1; min-height: 44px; padding: 10px; border: 0; border-radius: 12px; font-size: 14px; font-weight: 600; cursor: pointer;
                 background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); color: var(--primary-text-color); }
   .row button.plan { background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .row button.off { background: color-mix(in srgb, var(--error-color, #db4437) 16%, transparent); color: var(--error-color, #db4437); }
@@ -407,6 +430,9 @@ class SleepClimateCard extends HTMLElement {
 
   getCardSize() { return this._config?.chart === false ? 5 : this._config?.controls === false ? 5 : 9; }
 
+  // In a sections dashboard: the section's whole width, as tall as it needs to be.
+  getGridOptions() { return { columns: "full", min_columns: 6, rows: "auto" }; }
+
   set hass(hass) {
     this._hass = hass;
     setLang(hass);
@@ -417,12 +443,21 @@ class SleepClimateCard extends HTMLElement {
 
   connectedCallback() {
     this._tick = setInterval(() => { this._maybeFetch(); this._drawChart(); }, 60e3);
+    this._watch();
   }
 
   disconnectedCallback() {
     clearInterval(this._tick);
+    this._ro?.disconnect();
+    this._ro = null;
     clearTimeout(this._noteTimer);
     for (const k of Object.keys(this._timers)) if (this._timers[k]) { clearTimeout(this._timers[k]); this._send(k); }
+  }
+
+  _watch() {
+    this._ro?.disconnect();
+    const box = this.shadowRoot.querySelector(".chart");
+    this._ro = box && onWidth(box, () => this._drawChart());
   }
 
   // ---------- data ----------
@@ -451,7 +486,24 @@ class SleepClimateCard extends HTMLElement {
     const sheet = c.embedded ? `
       :host, .hc, .hc * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
       .hc { padding: 4px 18px 8px; position: relative; }
-      .gear { display: none !important; }  /* the sheet has its own, next to its close button */` : "";
+      .gear { display: none !important; }  /* the sheet has its own, next to its close button */
+      /* A phone on its side: temperature and fan next to each other, so Turn off and Back to plan are in view. */
+      @media (max-height: 480px) and (min-width: 560px) {
+        .hc { margin-top: -38px; }
+        .top { padding-right: 100px; }
+        .go { margin: 8px 0 0; }
+        .ctl-wrap { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; align-items: center; margin-top: 8px; padding-top: 6px; }
+        .ctl-wrap > * { grid-column: 1 / -1; }
+        .ctl-wrap > .ctl.temp { grid-column: 1; }
+        .ctl-wrap > .ctl.fanp, .ctl-wrap > .chips.fan { grid-column: 2; margin-top: 0; }
+        .ctl-wrap:has(> .ctl.fanp[hidden]):has(> .chips.fan[hidden]) > .ctl.temp { grid-column: 1 / -1; }
+        .state { margin-bottom: 0; }
+        .ctl { padding: 2px 0; }
+        .pm { width: 48px; height: 48px; }
+        .big { font-size: 28px; }
+        .chips { margin-top: 4px; }
+        .note, .row { margin-top: 6px; }
+      }` : "";
     // Inside the controls sheet the sheet is the card: a plain block, so no dashboard theme draws a card in it.
     const tag = c.embedded ? "div" : "ha-card";
     this.shadowRoot.innerHTML = `<style>${STYLE}${sheet}</style>
@@ -487,6 +539,7 @@ class SleepClimateCard extends HTMLElement {
     $(".plan").addEventListener("click", () => this._backToPlan());
     $(".off").addEventListener("click", () => this._off());
     this._built = true;
+    if (this.isConnected) this._watch();
     this._fill();
   }
 
@@ -525,7 +578,7 @@ class SleepClimateCard extends HTMLElement {
 
   _drawChart() {
     if (!this._built || !this._data) return;
-    this.shadowRoot.querySelector(".chart").innerHTML = chartSvg(this._data.run, { lang: this._lang(), now: this._data.running });
+    drawChart(this.shadowRoot.querySelector(".chart"), this._data.run, { lang: this._lang(), now: this._data.running });
   }
 
   // The step running now (only while a program runs).
@@ -729,15 +782,20 @@ const POPUP_STYLE = STYLE + `
   .back { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 9999; display: flex; align-items: flex-end;
           justify-content: center; }
   .pop { background: var(--card-background-color, #fff); color: var(--primary-text-color, #111); width: 100%; max-width: 520px;
-         max-height: 88vh; overflow: auto; overscroll-behavior: contain; border-radius: 20px 20px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+         max-height: 88vh; max-height: 88dvh; overflow: auto; overscroll-behavior: contain; border-radius: 20px 20px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
          box-sizing: border-box; font-family: var(--ha-font-family-body, system-ui, sans-serif); }
   @media (min-width: 600px) { .back { align-items: center; } .pop { border-radius: 20px; } }
+  @media (max-height: 480px) { .pop { max-width: 720px; max-height: 96vh; max-height: 96dvh; } }
   .pop h2 { margin: 0 0 2px; }
   /* Title and mode pill on one line: a long title ends in "…" rather than pushing the pill down. */
   .ttl { display: flex; align-items: center; gap: 10px; }
   .ttl .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ttl .mode { flex: none; margin-left: 0; vertical-align: 0; }
-  .pop .ok { display: block; width: 100%; margin-top: 14px; padding: 11px; border: 0; border-radius: 12px; font: inherit;
+  /* OK stays in view at the bottom, however long the note is or however short the screen. */
+  .pop.start { padding-bottom: 0; }
+  .okw { position: sticky; bottom: 0; margin: 4px -18px 0; padding: 10px 18px calc(16px + env(safe-area-inset-bottom));
+         background: var(--card-background-color, #fff); }
+  .pop .ok { display: block; width: 100%; padding: 11px; min-height: 44px; border: 0; border-radius: 12px; font: inherit;
              font-size: 15px; font-weight: 600; background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); cursor: pointer; }
 `;
 const popupSeen = new Set();
@@ -761,16 +819,16 @@ function openPopup(h, d) {
   const lang = h.locale?.language || navigator.language;
   const until = clock(d.run.end, lang);
   root.innerHTML = `<style>${POPUP_STYLE}</style>
-    <div class="back"><div class="pop" role="dialog" aria-label="${esc(t("started", { name: d.title }))}">
+    <div class="back"><div class="pop start" role="dialog" aria-label="${esc(t("started", { name: d.title }))}">
       <h2 class="ttl"><span class="tt">${esc(headline(d.run))}</span>${modePill(d.run)}</h2>
       <div class="sub">${esc(wakeText(d.run, lang))}</div>
       <div class="key"><span><i class="k1"></i>${d.run.ai ? t("ai_tonight") : t("tonight")}</span>${d.run.plan_used ? `<span><i class="k2"></i>${esc(normalName(d.run))}</span>` : ""}</div>
-      ${chartSvg(d.run, { height: 130, lang, now: true })}
+      <div class="chart"></div>
       <div class="words">${wordsHtml(d.run, { notePending: notePending(d) })}</div>
       <details class="steps"><summary>${t("tonights_steps")}</summary><table>${stepsHtml(d.run, d.unit, lang)}</table></details>
-      <button class="ok">${t("ok")}</button>
+      <div class="okw"><button class="ok">${t("ok")}</button></div>
     </div></div>`;
-  const close = () => { clearInterval(poll); host.remove(); };
+  const close = () => { clearInterval(poll); ro?.disconnect(); host.remove(); };
   root.querySelector(".ok").addEventListener("click", close);
   root.querySelector(".back").addEventListener("click", (e) => { if (e.target.classList.contains("back")) close(); });
   swipeToClose(root, close);
@@ -783,6 +841,9 @@ function openPopup(h, d) {
     root.querySelector(".words").innerHTML = wordsHtml(data.run, { notePending: notePending(data) });
   }, 2000);
   document.body.appendChild(host);
+  const box = root.querySelector(".chart"), draw = () => drawChart(box, d.run, { height: 130, lang, now: true });
+  draw();
+  const ro = onWidth(box, draw);
 }
 
 async function checkPopups() {
@@ -877,8 +938,8 @@ function openControls(entityId) {
                          var(--primary-background-color, #fff); }
       /* The sheet opens under a finger that is still down: nothing in it may be selected (as the old remote) */
       .back, .back * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-      .btns { position: absolute; right: 10px; top: 6px; display: flex; gap: 2px; z-index: 1; }
-      .btns button { width: 40px; height: 40px; border: 0; background: none; border-radius: 50%; cursor: pointer; padding: 0;
+      .btns { position: absolute; right: 8px; top: 2px; display: flex; gap: 2px; z-index: 1; }
+      .btns button { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; cursor: pointer; padding: 0;
            display: flex; align-items: center; justify-content: center; color: var(--secondary-text-color); }
       .btns button[hidden] { display: none; }
       .btns button:active { background: color-mix(in srgb, var(--primary-text-color, #111) 9%, transparent); }
@@ -936,7 +997,7 @@ if (!window.__sleepClimateHold) {
     if (!id) return;
     press = { x, y, t: setTimeout(() => {
       press = null;
-      swallow = Date.now() + 1500;
+      swallow = Infinity;  // until the finger lifts, however long that takes
       window.dispatchEvent(new CustomEvent("haptic", { detail: "medium" }));
       openControls(id);
     }, HOLD) };
@@ -953,14 +1014,16 @@ if (!window.__sleepClimateHold) {
     return false;
   };
   const opt = { capture: true, passive: false };
-  window.addEventListener("touchstart", (e) => { const t = e.touches[0]; if (e.touches.length === 1) start(e, t.clientX, t.clientY); else cancel(); }, opt);
+  // A new press means the last one is over, even if its release never reached this window.
+  const fresh = () => { if (swallow === Infinity) swallow = 0; };
+  window.addEventListener("touchstart", (e) => { if (e.touches.length === 1) fresh(); const t = e.touches[0]; if (e.touches.length === 1) start(e, t.clientX, t.clientY); else cancel(); }, opt);
   window.addEventListener("touchmove", (e) => { const t = e.touches[0]; if (t) move(t.clientX, t.clientY); }, opt);
-  window.addEventListener("mousedown", (e) => { if (e.button === 0 && !e.sourceCapabilities?.firesTouchEvents) start(e, e.clientX, e.clientY); }, opt);
+  window.addEventListener("mousedown", (e) => { fresh(); if (e.button === 0 && !e.sourceCapabilities?.firesTouchEvents) start(e, e.clientX, e.clientY); }, opt);
   window.addEventListener("mousemove", (e) => move(e.clientX, e.clientY), opt);
   for (const ev of ["touchend", "touchcancel", "mouseup", "pointerup", "click"]) {
     window.addEventListener(ev, (e) => {
       if (!eat(e)) cancel();
-      else if (ev === "touchend" || ev === "mouseup") {
+      else if (ev === "touchend" || ev === "touchcancel" || ev === "mouseup") {
         clearSelection();
         setTimeout(() => { clearSelection(); if (swallow) swallow = Math.min(swallow, Date.now() + 400); }, 0);
       }
@@ -979,7 +1042,7 @@ if (!customElements.get("sleep-climate-ctp-card")) {
     name: "Sleep Climate",
     description: t("card_description"),
     preview: false,
-    documentationURL: "https://github.com/papptronix/ha-sleep-climate",
+    documentationURL: "https://github.com/charlieporth1/ha-sleep-climate",
   });
   console.info(`%c SLEEP-CLIMATE-CARD %c ${VERSION} `, "background:#ff8100;color:#fff", "");
 }

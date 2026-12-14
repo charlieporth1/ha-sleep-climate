@@ -1,14 +1,14 @@
 <img src="custom_components/sleep_climate_ctp/brand/logo@2x.png" alt="Sleep Climate" width="420">
 
-[![Release](https://img.shields.io/github/v/release/papptronix/ha-sleep-climate?color=c8922a&label=release)](https://github.com/papptronix/ha-sleep-climate/releases/latest)
+[![Release](https://img.shields.io/github/v/release/charlieporth1/ha-sleep-climate?color=c8922a&label=release)](https://github.com/charlieporth1/ha-sleep-climate/releases/latest)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-41BDF5?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Default-41BDF5?logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/)
-[![License: MIT](https://img.shields.io/github/license/papptronix/ha-sleep-climate?color=c8922a)](LICENSE)
+[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5?logo=homeassistantcommunitystore&logoColor=white)](https://hacs.xyz/)
+[![License: MIT](https://img.shields.io/github/license/charlieporth1/ha-sleep-climate?color=c8922a)](LICENSE)
 
-[![hassfest](https://github.com/papptronix/ha-sleep-climate/actions/workflows/hassfest.yml/badge.svg)](https://github.com/papptronix/ha-sleep-climate/actions/workflows/hassfest.yml)
-[![HACS validation](https://github.com/papptronix/ha-sleep-climate/actions/workflows/hacs.yml/badge.svg)](https://github.com/papptronix/ha-sleep-climate/actions/workflows/hacs.yml)
-[![Tests](https://github.com/papptronix/ha-sleep-climate/actions/workflows/tests.yml/badge.svg)](https://github.com/papptronix/ha-sleep-climate/actions/workflows/tests.yml)
-[![Browser tests](https://github.com/papptronix/ha-sleep-climate/actions/workflows/browser-tests.yml/badge.svg)](https://github.com/papptronix/ha-sleep-climate/actions/workflows/browser-tests.yml)
+[![hassfest](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/hassfest.yml/badge.svg)](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/hassfest.yml)
+[![HACS validation](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/hacs.yml/badge.svg)](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/hacs.yml)
+[![Tests](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/tests.yml/badge.svg)](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/tests.yml)
+[![Browser tests](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/browser-tests.yml/badge.svg)](https://github.com/charlieporth1/ha-sleep-climate/actions/workflows/browser-tests.yml)
 
 
 **Your bed's climate, tuned every night from your sleep tracker: an Oura ring, or Google Health (Fitbit, Pixel
@@ -88,11 +88,10 @@ New adapters are small: see [Adding a device](#adding-a-device).
 
 ## Install (about 5 minutes)
 
-1. **Get it.** [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=papptronix&repository=ha-sleep-climate&category=integration)
-   or search for **Sleep Climate** in HACS (Settings → Marketplace in Home Assistant 2026.11 and later). Download it,
-   then restart Home Assistant.
-   *This fork* (with Google Health / Google Fit): in HACS add `https://github.com/charlieporth1/ha-sleep-climate` as a
-   custom repository (type *Integration*), or copy `custom_components/sleep_climate_ctp` into your Home Assistant
+1. **Get it.** [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=charlieporth1&repository=ha-sleep-climate&category=integration)
+   or add `https://github.com/charlieporth1/ha-sleep-climate` in HACS as a custom repository (type *Integration*).
+   Download it, then restart Home Assistant. Searching HACS for "Sleep Climate" finds papptronix's original, which has
+   no Google Health / Google Fit. Without HACS, copy `custom_components/sleep_climate_ctp` into your Home Assistant
    `config/custom_components/` folder.
 2. **Make a sign-in app** (once) for the source you'll use (see [Sleep data sources](#sleep-data-sources)):
    - **Oura:** at [developer.ouraring.com/applications](https://developer.ouraring.com/applications), create an

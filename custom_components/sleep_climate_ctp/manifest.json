@@ -6,17 +6,17 @@
     "http"
   ],
   "codeowners": [
-    "@papptronix"
+    "@charlieporth1"
   ],
   "config_flow": true,
   "dependencies": [
     "application_credentials",
     "websocket_api"
   ],
-  "documentation": "https://github.com/papptronix/ha-sleep-climate",
+  "documentation": "https://github.com/charlieporth1/ha-sleep-climate",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/papptronix/ha-sleep-climate/issues",
+  "issue_tracker": "https://github.com/charlieporth1/ha-sleep-climate/issues",
   "requirements": [],
-  "version": "0.10.0"
+  "version": "0.10.1"
 }

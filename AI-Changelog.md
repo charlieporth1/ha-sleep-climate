@@ -4,6 +4,29 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.10.1 (2026-12-14): the card, the pop-up and the controls fit a phone
+
+**Request:** make the dashboards work on mobile.
+
+- **The chart is drawn at the width it has** (`frontend/sleep-climate-card.js`) instead of being shrunk to fit, so its
+  text is 11 px on every phone (it was 7.5 to 9.4 px). It draws again when the phone is turned, and shows fewer hour
+  labels where there is little room.
+- **Buttons are at least 44 px high**, the size a finger needs: the gear, the modes, the fan speeds, Turn off, Back to
+  plan and OK. The "Tonight's steps" line and the study links have a larger area to tap.
+- **Mode and fan names are never cut**: a long one ("Heat/Cool") gets a wider button, and the row wraps.
+- **With the phone on its side** the controls are in two columns, and the pop-up is wider with its OK always in view.
+  Before, Turn off, Back to plan and OK were below the edge of the screen.
+- The card asks for the full width of a dashboard section by default.
+- Tests, at 320, 360 and 390 px wide and at 844 × 390: `test_card_fits_a_phone`, `test_popup_fits_a_phone`,
+  `test_sheet_fits_a_phone`, `test_long_button_names_fit_a_phone`, `test_chart_redraws_when_the_phone_turns`.
+
+**Requests:** give this plugin an icon; publish this plugin to HACS.
+
+- **An icon of its own** (`brand/`): a bed under a moon, with a line going from cool blue to warm orange. The icon
+  before it is the original project's, which is in HACS too, so the two could not be told apart.
+- **Links go to this fork**: the manifest's code owner, documentation and issue tracker, the card's help link, the
+  README badges and the "Open in HACS" button. The credit to papptronix is unchanged.
+
 ## 0.10.0 (2026-12-13): a program an automation cut short resumes by itself
 
 **Request:** add an auto resume if the cycle doesn't complete (an automation, "Turn Off 8 Sleep", had switched the bed

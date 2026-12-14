@@ -172,6 +172,27 @@ def test_hold_opens_the_controls(page):
     assert not page.evaluate(f"!!{SHEET}")
 
 
+def test_a_long_hold_never_reaches_the_tile(page):
+    setup(page, states=states(on=True))
+    page.clock.run_for(800)
+    page.evaluate(f"{SHEET} && {SHEET}.remove()")
+    page.evaluate("window.__ups = 0; document.getElementById('tile').addEventListener('touchend', () => __ups++)")
+    touch = ("(type) => { const e = new Event(type, {bubbles: true, cancelable: true, composed: true});"
+             " const t = {clientX: 100, clientY: 40}; e.touches = type === 'touchstart' ? [t] : [];"
+             " document.getElementById('tile').dispatchEvent(e); }")
+    page.evaluate(touch, "touchstart")
+    page.clock.run_for(5000)
+    assert page.evaluate(f"!!{SHEET}")
+    page.evaluate(touch, "touchend")
+    assert page.evaluate("__ups") == 0
+    page.clock.run_for(1000)
+    page.evaluate(f"{SHEET}.remove()")
+    page.evaluate(touch, "touchstart")  # the next tap is the tile's own again
+    page.clock.run_for(100)
+    page.evaluate(touch, "touchend")
+    assert page.evaluate("__ups") == 1
+
+
 def test_controls_call_the_integration(page):
     setup(page, card=True)
     page.clock.run_for(600)
@@ -347,3 +368,89 @@ def test_back_to_plan_shares_the_row_with_turn_off(page):
     in_sheet(page, "(s.querySelector('.plan').hidden = false)")  # changed from the plan
     off, plan = in_sheet(page, "[...s.querySelectorAll('.off, .plan')].map(b => [b.offsetWidth, b.offsetTop])")
     assert off[1] == plan[1] and abs(off[0] - plan[0]) <= 1 and off[0] < wide * 0.6  # one row, half each
+
+
+PHONES = [(320, 568), (360, 740), (390, 844), (844, 390)]
+LAYOUT = """(root) => {
+  const all = [], out = [];
+  const walk = (r) => r.querySelectorAll('*').forEach((e) => { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); });
+  walk(root);
+  const seen = all.filter((e) => e.getBoundingClientRect().width);
+  for (const e of seen) {
+    const b = e.getBoundingClientRect(), name = e.tagName + '.' + (e.className.baseVal ?? e.className);
+    if (b.right > innerWidth + 1 || b.left < -1) out.push('off the screen: ' + name);
+    if (e.tagName === 'BUTTON' && (b.height < 43.5 || b.width < 43.5)) out.push('small: ' + name);
+    if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) out.push('text cut: ' + e.textContent);
+  }
+  const text = seen.filter((e) => e.tagName === 'text')
+    .map((e) => parseFloat(getComputedStyle(e).fontSize) * e.getScreenCTM().a);
+  if (text.length && Math.min(...text) < 10.9) out.push('chart text: ' + Math.min(...text));
+  return out;
+}"""
+
+
+def _phone(page, size, card=True, **opts):
+    """A phone-sized page with the card as wide as the phone's dashboard column."""
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.add_style_tag(content="body{padding:8px!important}#wrap{max-width:none!important}")
+    setup(page, card=card, **opts)
+    page.clock.run_for(1500)
+
+
+def _phone_sheet(page, size, **opts):
+    data = card_data(note=NOTE)
+    data["popup"] = False
+    _phone(page, size, data=data, **opts)
+    page.evaluate("(sw) => window.dispatchEvent(new CustomEvent('ll-custom',"
+                  " {detail: {sleep_climate_ctp_controls: sw}}))", SW)
+    page.clock.run_for(1500)
+
+
+def _in_view(page, selector_js):
+    return page.evaluate(f"(() => {{ const b = {selector_js}.getBoundingClientRect();"
+                         " return b.height > 0 && b.top >= 0 && b.bottom <= innerHeight + 1; })()")
+
+
+@pytest.mark.parametrize("size", PHONES)
+def test_card_fits_a_phone(page, size):
+    data = card_data(note=NOTE)
+    data["popup"] = False
+    _phone(page, size, data=data)
+    assert page.evaluate(f"({LAYOUT})(__card.shadowRoot)") == []
+
+
+@pytest.mark.parametrize("size", PHONES)
+def test_popup_fits_a_phone(page, size):
+    _phone(page, size, data=card_data(note=NOTE))
+    assert page.evaluate(f"({LAYOUT})({SHEET}.shadowRoot)") == []
+    assert _in_view(page, f"{SHEET}.shadowRoot.querySelector('.ok')")
+
+
+@pytest.mark.parametrize("size", PHONES)
+def test_sheet_fits_a_phone(page, size):
+    _phone_sheet(page, size)
+    assert page.evaluate(f"({LAYOUT})({SHEET}.shadowRoot)") == []
+    inner = f"{SHEET}.shadowRoot.querySelector('sleep-climate-ctp-card').shadowRoot"
+    assert _in_view(page, f"{inner}.querySelector('.off')")
+
+
+@pytest.mark.parametrize("size", PHONES)
+def test_long_button_names_fit_a_phone(page, size):
+    """A device with every mode and named fan speeds: the buttons wrap, and no name is cut."""
+    bed = {**BED, "attributes": {**BED["attributes"], "fan_mode": "medium",
+                                 "hvac_modes": ["off", "heat_cool", "heat", "cool", "dry", "fan_only", "auto"],
+                                 "fan_modes": ["auto", "low", "medium", "high", "diffuse"]}}
+    _phone_sheet(page, size, states={**states(), "climate.bed": bed})
+    assert in_sheet(page, "s.querySelectorAll('.chips.fan button').length") == 5
+    assert page.evaluate(f"({LAYOUT})({SHEET}.shadowRoot)") == []
+
+
+def test_chart_redraws_when_the_phone_turns(page):
+    data = card_data()
+    data["popup"] = False
+    _phone(page, (390, 844), data=data)
+    width = "__card.shadowRoot.querySelector('svg path.tonight').ownerSVGElement.viewBox.baseVal.width"
+    upright = page.evaluate(width)
+    page.set_viewport_size({"width": 844, "height": 390})
+    page.wait_for_function(f"{width} > {upright} * 1.5")
+    assert page.evaluate(f"({LAYOUT})(__card.shadowRoot)") == []
