@@ -6,12 +6,15 @@ modes are percentages.
 
 BedJetBed adds what a BedJet (the ha-bedjet integration) needs: its fan modes are percentages ("35%"), and it switches
 itself off when its own run timer (number.*_runtime_remaining) runs out, so that timer is set to run a little past
-each step.
+each step. A BedJet won't run longer than its own limit at once (shorter the hotter and faster it blows, e.g. 2 hours),
+so a longer step tops the timer up before it runs out.
 """
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
+import math
 import re
 from typing import Any
 
@@ -35,12 +38,15 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, ATTR_TEMPERATURE, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
 PERCENT = re.compile(r"^\s*(\d{1,3})\s*%\s*$")
 TIMER_MARGIN_MIN = 5  # a BedJet's own timer runs this far past a step; the next step resets it
+TIMER_TOP_UP_MIN = 10  # a step longer than the BedJet runs at once: its timer is topped up this long before it ends
 
 
 def preferred_hvac_mode(modes: list[str]) -> str:
@@ -204,6 +210,9 @@ class ClimateBed:
     async def async_keep(self, minutes: int, last: bool) -> None:
         """A step while the program is held: the settings stay as they are."""
 
+    def cancel(self) -> None:
+        """The program is over or unloading: nothing of this bed's own is left waiting."""
+
     async def async_turn_off(self) -> None:
         if self.available and not self.is_off:
             await self._call(SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.OFF})
@@ -216,6 +225,18 @@ class BedJetBed(ClimateBed):
 
     def __init__(self, hass: HomeAssistant, entity_id: str, hvac_mode: str | None = None) -> None:
         super().__init__(hass, entity_id, hvac_mode or HVACMode.HEAT)
+        self._top_up_later: CALLBACK_TYPE | None = None
+        self._timer_until: dt.datetime | None = None
+
+    def cancel(self) -> None:
+        if self._top_up_later:
+            self._top_up_later()
+            self._top_up_later = None
+        self._timer_until = None
+
+    async def async_turn_off(self) -> None:
+        self.cancel()
+        await super().async_turn_off()
 
     def _timer(self) -> str | None:
         """The BedJet's run timer: the number entity on the same device whose id ends in runtime_remaining."""
@@ -267,9 +288,26 @@ class BedJetBed(ClimateBed):
         t = self.hass.states.get(timer)
         top = int(float(t.attributes.get("max") or 0)) if t else 0
         value = min(want, top) if top else want
+        self.cancel()
         await self.hass.services.async_call(
             "number", "set_value", {ATTR_ENTITY_ID: timer, "value": value}, blocking=True
         )
+        if top and want > top:
+            # Longer than the BedJet runs at once: top its timer up before it runs out, or it switches itself off.
+            self._timer_until = dt_util.utcnow() + dt.timedelta(minutes=want)
+            self._top_up_later = async_call_later(self.hass, max(1, top - TIMER_TOP_UP_MIN) * 60, self._top_up)
+
+    async def _top_up(self, _now: dt.datetime) -> None:
+        self._top_up_later = None
+        until = self._timer_until
+        if until is None or self.is_off:
+            return
+        if not self.available:  # Bluetooth link down for a moment: try again in a minute
+            self._top_up_later = async_call_later(self.hass, 60, self._top_up)
+            return
+        left = math.ceil((until - dt_util.utcnow()).total_seconds() / 60)
+        if left >= 1:
+            await self._set_timer(left)
 
 
 def device_for(hass: HomeAssistant, entity_id: str, hvac_mode: str | None = None) -> ClimateBed:

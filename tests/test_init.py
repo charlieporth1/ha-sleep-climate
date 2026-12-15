@@ -437,6 +437,55 @@ async def test_bedjet_offline_still_has_fan(hass: HomeAssistant, entry) -> None:
     assert [str(k) for k in result["data_schema"].schema["early"].schema.schema] == ["temp", "fan", "minutes"]
 
 
+async def test_bedjet_timer_topped_up_past_its_limit(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """A step longer than the BedJet runs at once (2 hours at a warm setting): its timer is set to the most it takes,
+    then topped up before it runs out, so the bed doesn't switch itself off mid-step (Nikki, 12-15 00:38)."""
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.sleep_climate.devices import BedJetBed
+
+    bj = MockConfigEntry(domain="bedjet")
+    bj.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=bj.entry_id, identifiers={("bedjet", "aa:bb")})
+    reg = er.async_get(hass)
+    reg.async_get_or_create("climate", "bedjet", "aa:bb", suggested_object_id="side", device_id=dev.id, config_entry=bj)
+    reg.async_get_or_create("number", "bedjet", "aa:bb_runtime_remaining", device_id=dev.id, config_entry=bj,
+                            suggested_object_id="side_runtime_remaining")
+    hass.states.async_set("climate.side", "heat", {})
+    hass.states.async_set("number.side_runtime_remaining", "45", {"min": 0, "max": 120})
+    sets = async_mock_service(hass, "number", "set_value")
+    bed = BedJetBed(hass, "climate.side")
+
+    await bed._set_timer(200)  # a 195-minute step + 5
+    assert [c.data["value"] for c in sets] == [120]
+    freezer.tick(dt.timedelta(minutes=109))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(sets) == 1
+    freezer.tick(dt.timedelta(minutes=1))  # 10 minutes before it would run out
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [c.data["value"] for c in sets] == [120, 90]
+    freezer.tick(dt.timedelta(hours=3))  # 90 fits: nothing more
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(sets) == 2
+
+    # Switched off (or the program over): no top-up turns anything back on
+    await bed._set_timer(300)
+    hass.states.async_set("climate.side", "off", {})
+    freezer.tick(dt.timedelta(minutes=115))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(sets) == 3
+    hass.states.async_set("climate.side", "heat", {})
+    await bed._set_timer(300)
+    bed.cancel()
+    freezer.tick(dt.timedelta(minutes=115))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(sets) == 4
+
+
 async def _with_ai(hass: HomeAssistant, entry) -> None:
     hass.config_entries.async_update_entry(entry, options={**entry.options, "ai_task_entity": "ai_task.writer"})
     await hass.async_block_till_done()

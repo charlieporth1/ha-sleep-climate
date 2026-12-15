@@ -292,6 +292,7 @@ class NightRunner:
         if not self.running:
             return
         self._cancel(keep_task=True)
+        self.device.cancel()
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
@@ -314,6 +315,7 @@ class NightRunner:
     async def async_shutdown(self) -> None:
         """Unloading (or HA stopping): leave the device and the saved run as they are."""
         self._cancel()
+        self.device.cancel()
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
