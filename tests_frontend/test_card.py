@@ -145,6 +145,7 @@ def test_who_sees_the_popup(page, started_by, popup, people, shown):
 
 def test_hold_opens_the_controls(page):
     setup(page, states=states(on=True))
+    page.evaluate("window.__cancels = 0; document.getElementById('tile').addEventListener('pointercancel', () => window.__cancels++)")
     page.mouse.move(100, 40)
     page.mouse.down()
     page.clock.run_for(150)
@@ -158,6 +159,7 @@ def test_hold_opens_the_controls(page):
     blocked = page.evaluate("(() => { const e = new Event('selectstart', {cancelable: true, bubbles: true});"
                             " document.getElementById('tile').dispatchEvent(e); return e.defaultPrevented; })()")
     assert blocked  # no text selection under the finger
+    assert page.evaluate("__cancels") == 1  # the tile's press ends (its ripple no longer stays shaded)
     page.mouse.up()
     page.clock.run_for(1200)
     assert page.evaluate("__tileClicks") == 1  # the release didn't reach the tile

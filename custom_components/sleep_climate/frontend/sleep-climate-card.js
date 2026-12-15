@@ -1120,7 +1120,20 @@ function nightTile(e) {
 }
 if (!window.__sleepClimateHold) {
   window.__sleepClimateHold = true;
-  let press = null, swallow = 0;
+  let press = null, swallow = 0, down = null;
+  // The press that opens the sheet never ends for the tile (its release is swallowed), so the tile's ripple stayed
+  // "pressed" and the tile shaded until the page reloaded (owner 2026-12-14): it's told the press was cancelled.
+  window.addEventListener("pointerdown", (e) => {
+    down = { el: e.composedPath()[0], pointerId: e.pointerId, pointerType: e.pointerType };
+  }, { capture: true, passive: true });
+  const unpress = () => {
+    const d = down; down = null;
+    if (!d || !d.el || !d.el.isConnected) return;
+    try {
+      d.el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, composed: true, isPrimary: true,
+        pointerId: d.pointerId, pointerType: d.pointerType, buttons: 1 }));
+    } catch (err) { /* no PointerEvent: nothing to end */ }
+  };
   const start = (e, x, y) => {
     if (press) return;
     const id = nightTile(e);
@@ -1129,6 +1142,7 @@ if (!window.__sleepClimateHold) {
       press = null;
       swallow = Date.now() + 1500;
       window.dispatchEvent(new CustomEvent("haptic", { detail: "medium" }));
+      unpress();
       openControls(id);
     }, HOLD) };
   };
