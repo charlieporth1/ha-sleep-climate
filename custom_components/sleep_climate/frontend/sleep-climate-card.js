@@ -14,7 +14,7 @@
 //
 // The integration loads this file on every dashboard; there is no resource to add.
 
-const VERSION = "0.6.21";
+const VERSION = "0.6.22";
 const SVGNS = "http://www.w3.org/2000/svg";
 const PUBMED = /^https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\d+\/$/;
 const PREVIEW_REFRESH = 5 * 60e3;
@@ -1109,7 +1109,10 @@ function nightTile(e) {
   const h = hassNow();
   for (const n of e.composedPath ? e.composedPath() : []) {
     if (n && (n.tagName === "HUI-TILE-CARD" || n.tagName === "HUI-BUTTON-CARD")) {
-      const id = n._config && n._config.entity;
+      // A Night program tile, or any tile whose hold asks for the sheet (hold_action: {action: fire-dom-event,
+      // sleep_climate_controls: switch.…}), e.g. a stand-in shown while the bed runs without a program.
+      const c = n._config || {};
+      const id = (c.hold_action && c.hold_action.sleep_climate_controls) || c.entity;
       return id && h && h.entities && h.entities[id] && h.entities[id].platform === "sleep_climate" && id.startsWith("switch.") ? id : null;
     }
   }

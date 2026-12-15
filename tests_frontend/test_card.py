@@ -172,6 +172,30 @@ def test_hold_opens_the_controls(page):
     assert not page.evaluate(f"!!{SHEET}")
 
 
+def test_hold_on_a_tile_that_asks_for_the_controls(page):
+    """A tile of another entity (a stand-in while the bed runs without a program) opens the sheet when its hold asks."""
+    setup(page, states=states(on=False))
+    page.evaluate(f"document.getElementById('tile')._config = {{entity: 'binary_sensor.bed_warming', hold_action: "
+                  f"{{action: 'fire-dom-event', sleep_climate_controls: '{SW}'}}}}")
+    page.mouse.move(100, 40)
+    page.mouse.down()
+    page.clock.run_for(600)
+    assert page.evaluate(f"!!{SHEET}")  # opens while the finger is down
+    page.mouse.up()
+    page.clock.run_for(1200)
+    assert page.evaluate("__tileClicks") == 0  # the release didn't reach the tile (its tap would start the program)
+    assert in_sheet(page, "s.querySelector('.note').textContent") == "No program running: these work like a normal remote."
+    assert not in_sheet(page, "s.querySelector('.off').disabled")  # the bed is on: Turn off works
+    in_sheet(page, "s.querySelector('.off').click()")
+    assert page.evaluate("window.__calls.filter(c => c[0] !== 'ws').slice(-1)[0].slice(0, 3)") == [
+        "sleep_climate", "adjust", {"hvac_mode": "off"}]
+    page.evaluate(f"{SHEET}.remove(); document.getElementById('tile')._config = {{entity: 'binary_sensor.bed_warming'}}")
+    page.mouse.down()
+    page.clock.run_for(600)
+    page.mouse.up()
+    assert not page.evaluate(f"!!{SHEET}")  # any other tile: nothing
+
+
 def test_controls_call_the_integration(page):
     setup(page, card=True)
     page.clock.run_for(600)

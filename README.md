@@ -141,7 +141,9 @@ chart: true      # optional: false shows just the status and the controls
 It shows the chart (warmer or cooler steps shaded and labelled; before you start, the program you'd get if you
 started now), the reasons with their studies, the steps, the same controls as the hold sheet, and a ⚙︎ button to the
 settings (admins). Any card can open the controls sheet with
-`tap_action: {action: fire-dom-event, sleep_climate_controls: switch.…}`.
+`tap_action: {action: fire-dom-event, sleep_climate_controls: switch.…}`. Put the same in a tile's `hold_action` and
+press and hold opens the sheet on it like on the Night program tile (handy for a tile shown while the bed runs without
+a program: with no program the sheet works like a normal remote, Turn off included).
 
 ### Settings
 
