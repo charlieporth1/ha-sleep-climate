@@ -78,3 +78,6 @@ EVENT_NOTE: Final = f"{DOMAIN}_note"
 OFF_GRACE_S: Final = 30  # off this long while a program runs = switched off (by hand: the program ends)
 MAX_RESUMES: Final = 12  # an automation switching the bed off more often than this in a night ends the program
 UNAVAILABLE_WAIT_S: Final = 180
+# The switch-off at a program's end failed (the device's cloud or link down): tried again this often, this many times
+OFF_RETRY_S: Final = 60
+OFF_TRIES: Final = 10

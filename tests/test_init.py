@@ -9,6 +9,7 @@ from freezegun.api import FrozenDateTimeFactory
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_entry_oauth2_flow, entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -29,6 +30,7 @@ from custom_components.sleep_climate_ctp.const import (
     GOOGLE_HEALTH_SCOPES,
     GOOGLE_TOKEN,
     MAX_RESUMES,
+    OFF_TRIES,
     OAUTH2_AUTHORIZE,
     OAUTH2_TOKEN,
     OURA_API,
@@ -322,6 +324,82 @@ async def test_switch_off_turns_bed_off(hass: HomeAssistant, entry, freezer: Fro
     await hass.async_block_till_done()
     assert modes[-1].data["hvac_mode"] == "off"
     assert hass.states.get(switch_id(hass)).state == "off"
+
+
+def failing_off(hass: HomeAssistant, failures: int) -> list:
+    """climate.set_hvac_mode that can't reach the bed's cloud the first `failures` times it's asked for off."""
+    calls = []
+
+    async def handle(call) -> None:
+        calls.append(call.data["hvac_mode"])
+        if call.data["hvac_mode"] == "off" and calls.count("off") <= failures:
+            raise HomeAssistantError("Network/Connection error")
+        fake_bed(hass, call.data["hvac_mode"])
+
+    hass.services.async_register("climate", "set_hvac_mode", handle)
+    return calls
+
+
+async def program_ended_with_bed_on(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
+    await hass.async_block_till_done()
+    freezer.tick(dt.timedelta(seconds=5))
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch_id(hass)}, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int) -> None:
+    freezer.tick(dt.timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_switch_off_tried_again(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory,
+                                      caplog: pytest.LogCaptureFixture) -> None:
+    """The bed's cloud down at the end of the program: the switch-off is tried again until it works."""
+    calls = failing_off(hass, failures=2)
+    await program_ended_with_bed_on(hass, freezer)
+    assert calls.count("off") == 1 and hass.states.get(BED).state == "heat"
+    assert hass.states.get(switch_id(hass)).state == "off"  # the program is over either way
+    assert "trying again every 60 s" in caplog.text
+    await tick(hass, freezer, 61)
+    assert calls.count("off") == 2 and hass.states.get(BED).state == "heat"
+    await tick(hass, freezer, 61)
+    assert calls.count("off") == 3 and hass.states.get(BED).state == "off"
+    await tick(hass, freezer, 600)
+    assert calls.count("off") == 3
+
+
+async def test_switch_off_gives_up(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory,
+                                   caplog: pytest.LogCaptureFixture) -> None:
+    calls = failing_off(hass, failures=100)
+    await program_ended_with_bed_on(hass, freezer)
+    for _ in range(15):
+        await tick(hass, freezer, 61)
+    assert calls.count("off") == OFF_TRIES
+    assert f"couldn't switch the device off (tried {OFF_TRIES} times)" in caplog.text
+
+
+async def test_switch_off_not_tried_again_once_off(hass: HomeAssistant, entry,
+                                                    freezer: FrozenDateTimeFactory) -> None:
+    """Switched off by hand meanwhile, then on again: left on. A program starting stops the tries too."""
+    calls = failing_off(hass, failures=100)
+    await program_ended_with_bed_on(hass, freezer)
+    fake_bed(hass, "off")
+    await hass.async_block_till_done()
+    fake_bed(hass, "heat")
+    await tick(hass, freezer, 600)
+    assert calls.count("off") == 1 and hass.states.get(BED).state == "heat"
+
+    calls.clear()
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch_id(hass)}, blocking=True)
+    await program_ended_with_bed_on(hass, freezer)  # fails once more, then a program starts
+    assert calls.count("off") == 1
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id(hass)}, blocking=True)
+    await tick(hass, freezer, 300)
+    assert calls.count("off") == 1 and hass.states.get(switch_id(hass)).state == "on"
 
 
 async def test_settings_menu(hass: HomeAssistant, entry) -> None:

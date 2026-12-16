@@ -4,6 +4,16 @@ Changes made to this fork with AI assistance (Claude Code, model Claude Opus 5.5
 by **[papptronix](https://github.com/papptronix)** ([upstream](https://github.com/papptronix/ha-sleep-climate)); this
 file only lists what the AI-assisted work changed on top of their version 0.6.17.
 
+## 0.10.3 (2026-12-16): the bed is switched off even when its cloud is down for a moment
+
+**Request:** check the program's logs for errors.
+
+- **Switching the bed off at a program's end is tried again** (`runner.py`, `const.py`). On Dec 15 the one try failed
+  because Eight Sleep's cloud was down for half a minute, and the bed stayed on. Now a failed or impossible switch-off
+  is tried again every 60 s, up to 10 times. The tries stop once the bed is seen off, a program starts, or Home
+  Assistant shuts down. A warning is logged at the first failure and if every try fails.
+- Three new tests (`tests/test_init.py`).
+
 ## 0.10.2 (2026-12-14): passes HACS's own check
 
 - The drawings the icon and logo are made from (`icon.svg`, `logo.svg`) moved from `brand/` to `docs/brand/`. HACS

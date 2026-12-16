@@ -48,6 +48,8 @@ from .const import (
     EVENT_STARTED,
     MAX_RESUMES,
     OFF_GRACE_S,
+    OFF_RETRY_S,
+    OFF_TRIES,
     PLAN_FRESH_HOURS,
     UNAVAILABLE_WAIT_S,
 )
@@ -123,6 +125,9 @@ class NightRunner:
         self._task: asyncio.Task | None = None
         self._timer: CALLBACK_TYPE | None = None
         self._off_timer: CALLBACK_TYPE | None = None
+        # The switch-off at the end failed: tried again (until the bed is seen off or a program starts).
+        self._off_retry: CALLBACK_TYPE | None = None
+        self._unsub_off_watch: CALLBACK_TYPE | None = None
         self._unsub_state: CALLBACK_TYPE | None = None
         self._listeners: list[Callable[[], None]] = []
         self._unsent: int | None = None  # a step that couldn't be sent: sent as soon as the device is back
@@ -359,6 +364,7 @@ class NightRunner:
         return {**fresh, **keep, "index": None}
 
     def _begin(self) -> None:
+        self._stop_off_retry()
         self._unsub_state = async_track_state_change_event(self.hass, self.device.entity_id, self._state_changed)
         self._unsub_resend = async_track_time_interval(self.hass, self._resend, RESEND)
         self._unsub_calls = [self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._service_called),
@@ -390,18 +396,62 @@ class NightRunner:
         await self._store.async_remove()
         await self._remember(run, reason)
         if turn_off:
-            try:
-                await self.device.async_turn_off()
-            except Exception:  # noqa: BLE001 - the program is over either way
-                _LOGGER.warning("%s: couldn't switch the device off", self.entry.title, exc_info=True)
+            await self._switch_off(OFF_TRIES)
         _LOGGER.info("%s: program ended: %s", self.entry.title, reason)
         self.hass.bus.async_fire(EVENT_FINISHED, {"entry_id": self.entry.entry_id, "name": self.entry.title,
                                                   "reason": reason, "started": run and run["started"]})
         self._notify()
 
+    async def _switch_off(self, tries: int) -> None:
+        """The end of a program: the device switched off. If it can't be (the device unavailable, or its cloud or
+        link down), tried again every OFF_RETRY_S, `tries` times in all, until the bed is seen off or a program
+        starts. The program is over either way."""
+        self._off_retry = None
+        error: Exception | None = None
+        try:
+            if self.device.available or self.device.state is None:
+                await self.device.async_turn_off()
+                self._stop_off_retry()
+                if tries < OFF_TRIES:
+                    _LOGGER.info("%s: switched the device off (try %s)", self.entry.title, OFF_TRIES - tries + 1)
+                return
+        except Exception as err:  # noqa: BLE001 - tried again
+            error = err
+        tries -= 1
+        if tries <= 0:
+            self._stop_off_retry()
+            _LOGGER.warning("%s: couldn't switch the device off (tried %s times)", self.entry.title, OFF_TRIES,
+                            exc_info=error)
+            return
+        if tries == OFF_TRIES - 1:
+            _LOGGER.warning("%s: couldn't switch the device off (%s): trying again every %s s", self.entry.title,
+                            error or "unavailable", OFF_RETRY_S, exc_info=error)
+            # Seen off meanwhile (by hand, or the device back and off): nothing to try again.
+            self._unsub_off_watch = async_track_state_change_event(self.hass, self.device.entity_id,
+                                                                   self._off_watch)
+        self._off_retry = async_call_later(self.hass, OFF_RETRY_S, partial(self._retry_off, tries))
+
+    async def _retry_off(self, tries: int, _now: dt.datetime) -> None:
+        await self._switch_off(tries)
+
+    @callback
+    def _off_watch(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        if new is not None and new.state == "off":
+            self._stop_off_retry()
+
+    def _stop_off_retry(self) -> None:
+        if self._off_retry:
+            self._off_retry()
+            self._off_retry = None
+        if self._unsub_off_watch:
+            self._unsub_off_watch()
+            self._unsub_off_watch = None
+
     async def async_shutdown(self) -> None:
         """Unloading (or HA stopping): leave the device and the saved run as they are."""
         self._cancel()
+        self._stop_off_retry()
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
