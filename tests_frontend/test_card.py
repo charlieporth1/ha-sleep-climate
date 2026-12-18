@@ -593,6 +593,12 @@ def test_runs_for_notes(page):
     st["climate.bed"] = dict(BED, state="off")
     page.evaluate("(s) => { __card.hass = Object.assign({}, __card._hass, { states: s }); }", st)
     assert page.evaluate(f"{c}.querySelector('.note').textContent") == "Runs for 1 h once you pick a mode."
+    # Nothing picked yet: the BedJet's own 30 minutes shows as picked.
+    st[SW]["attributes"] = {"run_length": None, "turns_off_at": None}
+    page.evaluate("(s) => { __card.hass = Object.assign({}, __card._hass, { states: s }); }", st)
+    picked = f"[...{c}.querySelectorAll('.chips.len button.on')].map((b) => b.textContent)"
+    assert page.evaluate(picked) == ["30 min"]
+    assert page.evaluate(f"{c}.querySelector('.note').textContent") == "Runs for 30 min once you pick a mode."
     setup(page, card=True)  # a program running
     page.clock.run_for(600)
     assert page.evaluate(f"{c}.querySelector('.lenw').hidden")

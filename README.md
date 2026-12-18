@@ -93,7 +93,7 @@ icon_hold_action:
    Without a program, **Runs for** (30 min · 1 h · 2 h · Until your wake-up) says how long the bed runs: picked while
    it runs, from now; picked while it's off, for the next start from the controls. The last pick is remembered, the
    sheet shows when the bed turns off, and Sleep Climate switches it off then (a BedJet's own timer is set to match).
-   Until a length is picked, the bed's own timer decides. The sheet opens while your finger is still down, so a long
+   Until a length is picked, the bed's own timer decides (a BedJet's 30 min shows as picked). The sheet opens while your finger is still down, so a long
    press never comes out as a tap.
 3. **Tap it again** to end the program early (the bed switches off). A second tap within 3 seconds of starting is
    ignored, so a double tap can't start and end it.

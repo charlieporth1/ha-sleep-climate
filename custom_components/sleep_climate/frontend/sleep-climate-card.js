@@ -14,7 +14,7 @@
 //
 // The integration loads this file on every dashboard; there is no resource to add.
 
-const VERSION = "0.6.23";
+const VERSION = "0.6.24";
 const SVGNS = "http://www.w3.org/2000/svg";
 const PUBMED = /^https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\d+\/$/;
 const PREVIEW_REFRESH = 5 * 60e3;
@@ -767,7 +767,9 @@ class SleepClimateCard extends HTMLElement {
     });
     this._placeThumb(modeBox);
     // Runs for (no program): how long a run from the controls lasts; picked while it runs = from now.
-    const lenSel = this._lenLocal !== undefined && Date.now() - this._lenAt < HOLD_LOCAL ? this._lenLocal : sw?.attributes?.run_length;
+    // Nothing picked yet: a BedJet runs on its own 30-minute timer, so 30 min shows as picked (owner 2026-12-18).
+    const lenSel = this._lenLocal !== undefined && Date.now() - this._lenAt < HOLD_LOCAL ? this._lenLocal
+      : sw?.attributes?.run_length ?? (d.timer_entity ? "30" : null);
     const lenw = $(".lenw");
     lenw.hidden = running;
     if (!running) {
