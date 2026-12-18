@@ -42,3 +42,21 @@ hold:
       default: true
       selector:
         boolean:
+run_for:
+  target:
+    entity:
+      integration: sleep_climate
+      domain: switch
+  fields:
+    length:
+      required: true
+      example: "60"
+      selector:
+        select:
+          translation_key: length
+          custom_value: true
+          options:
+            - "30"
+            - "60"
+            - "120"
+            - "wake"

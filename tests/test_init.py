@@ -333,6 +333,126 @@ async def test_hold(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) 
     assert hass.states.get(sw).attributes["hold"] is False
 
 
+async def test_runs_for_without_a_program(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    """Outside a program the bed runs as long as picked ("Runs for"): remembered while it's off, applied at the next
+    start from the controls, and switched off at the end."""
+    modes = async_mock_service(hass, "climate", "set_hvac_mode")
+    sw = switch_id(hass)
+    await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": 60}, blocking=True)
+    await hass.async_block_till_done()
+    attrs = hass.states.get(sw).attributes
+    assert attrs["run_length"] == 60 and attrs["turns_off_at"] is None  # off: only remembered
+    await hass.services.async_call(DOMAIN, "adjust", {"entity_id": sw, "hvac_mode": "heat"}, blocking=True)
+    fake_bed(hass, "heat")
+    await hass.async_block_till_done()
+    ends = dt_util.parse_datetime(hass.states.get(sw).attributes["turns_off_at"])
+    assert ends == dt_util.now() + dt.timedelta(minutes=60)
+    freezer.tick(dt.timedelta(minutes=59))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert modes[-1].data["hvac_mode"] == "heat"
+    freezer.tick(dt.timedelta(minutes=1, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert modes[-1].data["hvac_mode"] == "off"
+    attrs = hass.states.get(sw).attributes
+    assert attrs["turns_off_at"] is None and attrs["run_length"] == 60  # still remembered
+    assert hass.states.get(sw).state == "off"  # no program involved
+
+
+async def test_runs_for_until_wake_and_changes(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    """Picked while it runs: from now. Until wake-up = the morning's wake-up. Switched off another way: over."""
+    modes = async_mock_service(hass, "climate", "set_hvac_mode")
+    sw = switch_id(hass)
+    fake_bed(hass, "heat")  # on from its own remote: the bed's own timer until something is picked
+    await hass.async_block_till_done()
+    assert hass.states.get(sw).attributes["turns_off_at"] is None
+    await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": "wake"}, blocking=True)
+    await hass.async_block_till_done()
+    ends = dt_util.parse_datetime(hass.states.get(sw).attributes["turns_off_at"])
+    assert dt_util.as_local(ends).strftime("%H:%M") == "06:40"  # Wednesday night: Thursday's weekday wake-up
+    await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": "120"}, blocking=True)
+    await hass.async_block_till_done()
+    assert dt_util.parse_datetime(hass.states.get(sw).attributes["turns_off_at"]) == dt_util.now() + dt.timedelta(hours=2)
+    # Switched off at its remote: the run is over after the grace (not a Bluetooth blip), nothing sent later.
+    fake_bed(hass, "off")
+    await hass.async_block_till_done()
+    freezer.tick(dt.timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(sw).attributes["turns_off_at"] is None
+    freezer.tick(dt.timedelta(hours=3))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not modes  # never switched it (back) on or off
+    # A length out of range is refused.
+    with pytest.raises(Exception):
+        await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": 2000}, blocking=True)
+
+
+async def test_runs_for_carries_on_and_gives_way_to_a_program(hass: HomeAssistant, entry,
+                                                             freezer: FrozenDateTimeFactory) -> None:
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_fan_mode")
+    modes = async_mock_service(hass, "climate", "set_hvac_mode")
+    sw = switch_id(hass)
+    fake_bed(hass, "heat")
+    await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": 30}, blocking=True)
+    await hass.async_block_till_done()
+    ends = hass.states.get(sw).attributes["turns_off_at"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(sw).attributes["turns_off_at"] == ends  # after a restart: the same end
+    # A night program started: it decides; the run's end doesn't switch the bed off.
+    await hass.services.async_call("switch", "turn_on", {"entity_id": sw}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(sw).attributes["turns_off_at"] is None
+    await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": 60}, blocking=True)  # ignored
+    freezer.tick(dt.timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(sw).state == "on"
+    assert not [c for c in modes if c.data["hvac_mode"] == "off"]
+    assert hass.states.get(sw).attributes["run_length"] == 30
+
+
+async def test_runs_for_ended_during_a_restart(hass: HomeAssistant, entry, freezer: FrozenDateTimeFactory) -> None:
+    modes = async_mock_service(hass, "climate", "set_hvac_mode")
+    sw = switch_id(hass)
+    fake_bed(hass, "heat")
+    await hass.services.async_call(DOMAIN, "run_for", {"entity_id": sw, "length": 30}, blocking=True)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(dt.timedelta(minutes=35))  # down past its end
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert modes[-1].data["hvac_mode"] == "off"
+    assert hass.states.get(sw).attributes["turns_off_at"] is None
+
+
+async def test_bedjet_timer_set_for_a_run(hass: HomeAssistant) -> None:
+    """A BedJet's own timer is set to the run's length once it reports on."""
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.sleep_climate.devices import BedJetBed
+
+    bj = MockConfigEntry(domain="bedjet")
+    bj.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=bj.entry_id, identifiers={("bedjet", "aa:bb")})
+    reg = er.async_get(hass)
+    reg.async_get_or_create("climate", "bedjet", "aa:bb", suggested_object_id="side", device_id=dev.id, config_entry=bj)
+    reg.async_get_or_create("number", "bedjet", "aa:bb_runtime_remaining", device_id=dev.id, config_entry=bj,
+                            suggested_object_id="side_runtime_remaining")
+    hass.states.async_set("climate.side", "heat", {})
+    hass.states.async_set("number.side_runtime_remaining", "30", {"min": 0, "max": 720})
+    sets = async_mock_service(hass, "number", "set_value")
+    bed = BedJetBed(hass, "climate.side")
+    assert bed.timer_entity() == "number.side_runtime_remaining"
+    await bed.async_run_for(120)
+    assert [c.data["value"] for c in sets] == [120]
+    bed.cancel()
+
+
 async def test_card_data(hass: HomeAssistant, entry, hass_ws_client) -> None:
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "sleep_climate/card", "entity_id": switch_id(hass)})

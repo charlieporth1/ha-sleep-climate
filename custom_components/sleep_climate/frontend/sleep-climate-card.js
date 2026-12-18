@@ -14,7 +14,7 @@
 //
 // The integration loads this file on every dashboard; there is no resource to add.
 
-const VERSION = "0.6.22";
+const VERSION = "0.6.23";
 const SVGNS = "http://www.w3.org/2000/svg";
 const PUBMED = /^https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\d+\/$/;
 const PREVIEW_REFRESH = 5 * 60e3;
@@ -155,6 +155,9 @@ const STRINGS = {
     your_biorhythm: "Your biorhythm", recommended: "Recommended", usual_night: "Your usual night",
     pop_sub: "Wakes you at {start} · off at {time}", pop_sub_off: "Off at {time}",
     mode_ai: "AI biorhythm", mode_mine: "Your biorhythm", mode_recommended: "Recommended",
+    runs_for: "Runs for", len_min: "{n} min", len_h: "{n} h", len_wake: "Until {time}", left_hm: "{h} h {m} min",
+    turns_off: "Turns off at {time} · {left} left", own_timer: "Turns off in {left} (the bed's own timer)",
+    runs_next: "Runs for {len} once you pick a mode.", runs_next_wake: "Runs until {time} once you pick a mode.",
   },
 };
 let LANG = "en";
@@ -175,6 +178,18 @@ function t(key, vars = {}) {
   const pick = (l) => STRINGS[l] && STRINGS[l][key];
   const text = pick(LANG) ?? pick(String(LANG).split("-")[0]) ?? STRINGS.en[key] ?? key;
   return text.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ""));
+}
+// Runs for: the lengths offered (minutes, or the next wake-up), and how they read.
+const LENGTHS = ["30", "60", "120", "wake"];
+function lenName(x, wake = "") {
+  if (x === "wake") return t("len_wake", { time: wake });
+  const n = Number(x);
+  return n % 60 ? t("len_min", { n }) : t("len_h", { n: n / 60 });
+}
+function leftName(min) {
+  if (min < 60) return t("len_min", { n: min });
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? t("left_hm", { h, m: String(m).padStart(2, "0") }) : t("len_h", { n: h });
 }
 // A step's name in the viewer's language (the integration sends English labels).
 const phaseName = (s) => (STRINGS[LANG]?.[`phase_${s.key}`] || STRINGS[String(LANG).split("-")[0]]?.[`phase_${s.key}`] || s.label);
@@ -413,7 +428,14 @@ const STYLE = `
                  background: var(--primary-text-color); box-shadow: 0 0 0 2px var(--card-background-color, var(--ha-card-background, #1c1c1c)); }
   .tline .cap { font-size: 12px; color: var(--secondary-text-color); line-height: 1.4; min-height: 1.4em;
                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chips.fan button.on { background: color-mix(in srgb, var(--primary-color) 26%, transparent); color: var(--primary-text-color); }
+  .chips.fan button.on, .chips.len button.on { background: color-mix(in srgb, var(--primary-color) 26%, transparent); color: var(--primary-text-color); }
+  /* Runs for (owner 2026-12-18): how long the bed runs without a program; the wake-up chip says its time */
+  .lenw { margin-top: 12px; }
+  .lenw[hidden] { display: none; }
+  .lenw .lbl { text-align: left; margin: 0 2px; }
+  .chips.len { margin-top: 6px; flex-wrap: nowrap; }
+  .chips.len button { min-width: 0; height: 34px; font-size: 13px; }
+  .chips.len button.w { flex-grow: 1.8; }
   .chips button:disabled { opacity: .4; cursor: default; }
   .note { font-size: 12px; color: var(--secondary-text-color); margin: 10px 0 0; line-height: 1.4; min-height: 1.4em; }
   .note.quiet { visibility: hidden; opacity: 0; transition: opacity .2s ease, visibility 0s linear .2s; }
@@ -558,6 +580,7 @@ class SleepClimateCard extends HTMLElement {
             <button class="pm" data-k="fan" data-d="1" aria-label="${t("more_fan")}">${icon(MDI_PLUS, 26)}</button></div>
           <div class="chips fan"></div>
           <div class="chips modes"></div>
+          <div class="lenw" hidden><div class="lbl">${t("runs_for")}</div><div class="chips len" role="radiogroup" aria-label="${t("runs_for")}"></div></div>
           <div class="row"><button class="off">${t("turn_off")}</button><button class="hold" hidden>${t("hold")}</button><button class="plan" hidden>${t("back_to_plan")}</button></div>
           <p class="note"></p>
         </div>
@@ -743,6 +766,25 @@ class SleepClimateCard extends HTMLElement {
       b.disabled = !v.ok;
     });
     this._placeThumb(modeBox);
+    // Runs for (no program): how long a run from the controls lasts; picked while it runs = from now.
+    const lenSel = this._lenLocal !== undefined && Date.now() - this._lenAt < HOLD_LOCAL ? this._lenLocal : sw?.attributes?.run_length;
+    const lenw = $(".lenw");
+    lenw.hidden = running;
+    if (!running) {
+      const box = $(".chips.len");
+      const wake = d.wake ? this._time(d.wake) : "";
+      const lk = wake;
+      if (box.dataset.k !== lk) {
+        box.dataset.k = lk;
+        box.innerHTML = LENGTHS.map((x) => `<button role="radio" data-len="${x}" class="${x === "wake" ? "w" : ""}">${esc(lenName(x, wake))}</button>`).join("");
+        box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => this._runFor(b.dataset.len)));
+      }
+      box.querySelectorAll("button").forEach((b) => {
+        const on = lenSel !== null && lenSel !== undefined && String(lenSel) === b.dataset.len;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", String(on));
+      });
+    }
     // What happens next.
     const changed = v.on && v.plan && (v.preset || v.off(v.temp, v.pT) || (v.fans.length && v.off(v.fan, v.pF)));
     // Hold (owner 2026-12-06): keep a change for the rest of the night instead of only this step.
@@ -760,10 +802,24 @@ class SleepClimateCard extends HTMLElement {
     const quiet = held || (running && v.cur && !changed);
     $(".note").classList.toggle("quiet", quiet);   // (its space kept; its words fade out with it)
     if (!quiet) {
-      $(".note").textContent = !running ? t("no_program") : !v.cur ? t("starting")
+      $(".note").textContent = !running ? this._manualNote(v, sw, lenSel) : !v.cur ? t("starting")
         : nx ? t("hold_next", { time: this._time(nx.start) }) : t("hold_end", { time: this._time(v.cur.step.end) });
     }
     this._drawLine(v, running, held, changed);
+  }
+
+  // Without a program: when the bed turns off (our run's end, else the bed's own timer), or how long the next start runs.
+  _manualNote(v, sw, lenSel) {
+    const until = sw?.attributes?.turns_off_at;
+    if (v.on && until) return t("turns_off", { time: this._time(until), left: leftName(Math.max(1, Math.ceil((ms(until) - Date.now()) / 60e3))) });
+    const tm = this._data.timer_entity && this._hass.states[this._data.timer_entity];
+    const own = tm ? Number(tm.state) : NaN;
+    if (v.on && own > 0) return t("own_timer", { left: leftName(Math.round(own)) });
+    if (!v.on && lenSel !== null && lenSel !== undefined) {
+      return String(lenSel) === "wake" ? t("runs_next_wake", { time: this._data.wake ? this._time(this._data.wake) : "" })
+        : t("runs_next", { len: lenName(String(lenSel)) });
+    }
+    return t("no_program");
   }
 
   // The mode highlight slides under the mode that is on (placed without sliding the first time).
@@ -865,6 +921,13 @@ class SleepClimateCard extends HTMLElement {
     this._timers[k] = null;
     if (k === "temp" && this._local.temp !== undefined) this._adjust({ temperature: this._local.temp });
     if (k === "fan" && this._local.fan !== undefined) this._adjust({ fan: this._local.fan });
+  }
+
+  _runFor(len) {
+    this._lenLocal = len;
+    this._lenAt = this._sentAt = Date.now();
+    this._call("run_for", { length: len === "wake" ? "wake" : Number(len) });
+    this._draw();
   }
 
   _backToPlan() {

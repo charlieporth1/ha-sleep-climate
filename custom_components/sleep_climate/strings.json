@@ -265,6 +265,14 @@
         "recommended": "Recommended, from sleep research (change it any time)",
         "mine": "My own: I'll enter my bed's usual program next"
       }
+    },
+    "length": {
+      "options": {
+        "30": "30 minutes",
+        "60": "1 hour",
+        "120": "2 hours",
+        "wake": "Until wake-up"
+      }
     }
   },
   "entity": {
@@ -335,6 +343,16 @@
     "back_to_plan": {
       "name": "Back to plan",
       "description": "Sets the bed to the step running now, as planned, and ends a hold."
+    },
+    "run_for": {
+      "name": "Runs for",
+      "description": "How long the bed runs without a night program: minutes from now, or until the next wake-up. Applied now if the bed is on, and remembered for the next start from the controls; Sleep Climate switches the bed off at the end. Does nothing during a program.",
+      "fields": {
+        "length": {
+          "name": "Length",
+          "description": "Minutes (5 to 720), or 'wake' for the next wake-up (at most 12 hours away)."
+        }
+      }
     }
   },
   "issues": {

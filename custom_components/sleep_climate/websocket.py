@@ -57,4 +57,7 @@ def ws_card(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
         "presets": data.device.remote_presets(),
         "has_fan": data.device.has_fan,
         "device_kind": data.device.kind,
+        # "Runs for" without a program: the next wake-up, and the bed's own run timer (a BedJet's minutes left).
+        "wake": runner.wake_time(dt_util.now()).isoformat(),
+        "timer_entity": data.device.timer_entity(),
     })

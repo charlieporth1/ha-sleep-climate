@@ -89,8 +89,12 @@ icon_hold_action:
 2. **Press and hold it** for the bed's controls: temperature − / +, fan − / + (or the bed's own fan modes), its modes
    and presets (the bed's own presets, such as Turbo), and off. During a program a change holds for the step
    running now, and the sheet says when the program takes over again; **Hold** keeps it as it is for the rest of the
-   night instead (tap **Holding** to let the next step take over again); **Back to plan** sets the step as planned. The
-   sheet opens while your finger is still down, so a long press never comes out as a tap.
+   night instead (tap **Holding** to let the next step take over again); **Back to plan** sets the step as planned.
+   Without a program, **Runs for** (30 min · 1 h · 2 h · Until your wake-up) says how long the bed runs: picked while
+   it runs, from now; picked while it's off, for the next start from the controls. The last pick is remembered, the
+   sheet shows when the bed turns off, and Sleep Climate switches it off then (a BedJet's own timer is set to match).
+   Until a length is picked, the bed's own timer decides. The sheet opens while your finger is still down, so a long
+   press never comes out as a tap.
 3. **Tap it again** to end the program early (the bed switches off). A second tap within 3 seconds of starting is
    ignored, so a double tap can't start and end it.
 
@@ -172,7 +176,7 @@ your normal program changes; ignore it and nothing does. Tonight's plan keeps ad
 
 | Entity | |
 |---|---|
-| `switch.…_night_program` | On while tonight's program runs. Off ends it and switches the bed off. |
+| `switch.…_night_program` | On while tonight's program runs. Off ends it and switches the bed off. Attributes `run_length` (the last Runs for pick: minutes or `wake`) and `turns_off_at` (when a run without a program ends). |
 | `sensor.…_tonight_s_plan` | Tonight's plan in a few words. Its attributes hold the steps, the changes with reasons and references, and the data behind them. |
 | `sensor.…_phase` | The step running now. Its attributes hold tonight's timed schedule next to the normal one; while no program runs, the last run (started, ended, how it ended, summary, note). |
 | `sensor.…_program_ends` | When tonight's program ends. |
@@ -183,6 +187,9 @@ your normal program changes; ignore it and nothing does. Tonight's plan keeps ad
 - **`sleep_climate.hold`:** keep the bed as it is for the rest of tonight's program (`hold: false` lets the next step
   follow the program again). While held, the program doesn't learn from the bed's settings.
 - **`sleep_climate.back_to_plan`:** the step running now, as planned; ends a hold.
+- **`sleep_climate.run_for`:** how long the bed runs without a program: `length` in minutes (5 to 720) or `wake` (the
+  next wake-up, at most 12 hours away). Applied from now if the bed is on, and remembered for the next start from the
+  controls; Sleep Climate switches the bed off at the end. Does nothing during a program.
 
 **Events**
 - **`sleep_climate_started`:** the summary, tonight's schedule, the normal schedule and the changes. Use it to build a

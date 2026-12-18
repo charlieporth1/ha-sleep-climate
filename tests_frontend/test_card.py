@@ -551,3 +551,48 @@ def test_digits_roll_on_a_change(page):
     assert "roll-up" in in_sheet(page, "s.querySelector('.tv').className")
     in_sheet(page, "s.querySelector('.ctl.fanp .pm[data-d=\"-1\"]').click()")
     assert "roll-down" in in_sheet(page, "s.querySelector('.fv').className")
+
+
+def test_runs_for_without_a_program(page):
+    """No program: a Runs for row (the last pick highlighted) and when the bed turns off; a pick calls run_for."""
+    ends = (NOW + dt.timedelta(minutes=84)).isoformat()
+    st = states(on=False)
+    st[SW]["attributes"] = {"run_length": 120, "turns_off_at": ends}
+    data = card_data()
+    data.update(running=False, wake=dt.datetime(2026, 11, 28, 6, 45, tzinfo=TZ).isoformat(),
+                timer_entity="number.bed_runtime_remaining")
+    setup(page, card=True, data=data, states=st)
+    page.clock.run_for(600)
+    page.evaluate(f"{SHEET} && {SHEET}.remove()")
+    c = "__card.shadowRoot"
+    assert not page.evaluate(f"{c}.querySelector('.lenw').hidden")
+    assert page.evaluate(f"[...{c}.querySelectorAll('.chips.len button')].map(b => b.textContent)") == [
+        "30 min", "1 h", "2 h", "Until 6:45 AM"]
+    assert page.evaluate(f"{c}.querySelector('.chips.len button.on').textContent") == "2 h"
+    assert page.evaluate(f"{c}.querySelector('.note').textContent") == "Turns off at 2:24 AM · 1 h 24 min left"
+    # Fits on one row in a phone-sized sheet: no chip wraps or overflows.
+    tops = page.evaluate(f"[...{c}.querySelectorAll('.chips.len button')].map(b => [b.offsetTop, b.scrollWidth <= b.clientWidth])")
+    assert len({t for t, _ in tops}) == 1 and all(fit for _, fit in tops)
+    page.evaluate(f"{c}.querySelector('.chips.len button.w').click()")
+    assert [c_ for c_ in page.evaluate("__calls") if c_[0] == "sleep_climate"][-1][1:3] == ["run_for", {"length": "wake"}]
+    assert page.evaluate(f"{c}.querySelector('.chips.len button.on').textContent") == "Until 6:45 AM"
+
+
+def test_runs_for_notes(page):
+    """Without our end: the bed's own timer; off with a pick: how long the next start runs; in a program: no row."""
+    st = states(on=False)
+    st[SW]["attributes"] = {"run_length": 60, "turns_off_at": None}
+    st["number.bed_runtime_remaining"] = {"state": "13", "attributes": {}, "last_updated": "1"}
+    data = card_data()
+    data.update(running=False, wake=None, timer_entity="number.bed_runtime_remaining")
+    setup(page, card=True, data=data, states=st)
+    page.clock.run_for(600)
+    page.evaluate(f"{SHEET} && {SHEET}.remove()")
+    c = "__card.shadowRoot"
+    assert page.evaluate(f"{c}.querySelector('.note').textContent") == "Turns off in 13 min (the bed's own timer)"
+    st["climate.bed"] = dict(BED, state="off")
+    page.evaluate("(s) => { __card.hass = Object.assign({}, __card._hass, { states: s }); }", st)
+    assert page.evaluate(f"{c}.querySelector('.note').textContent") == "Runs for 1 h once you pick a mode."
+    setup(page, card=True)  # a program running
+    page.clock.run_for(600)
+    assert page.evaluate(f"{c}.querySelector('.lenw').hidden")

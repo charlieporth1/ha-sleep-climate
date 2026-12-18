@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import math
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -48,6 +49,9 @@ STORE_VERSION = 1
 STEP_ATTEMPTS = 3  # a step's command is tried this many times
 RETRY_S = 20  # seconds between tries
 AI_START_WAIT_S = 20  # a start while the AI is designing the night waits this long for it
+WAKE = "wake"  # "Runs for": until the next wake-up
+MANUAL_MAX_MIN = 720  # a run without a program lasts 12 hours at most, "until wake-up" included
+MANUAL_LATE_OFF = dt.timedelta(minutes=30)  # after a restart, a run that ended this recently is still switched off
 
 
 def _ampm(t: dt.datetime) -> str:
@@ -88,6 +92,14 @@ class NightRunner:
         self._unsub_state: CALLBACK_TYPE | None = None
         self._listeners: list[Callable[[], None]] = []
         self._unsent: int | None = None  # a step that couldn't be sent: sent as soon as the device is back
+        # A run without a program ("Runs for", the controls): how long the last one was picked to last (minutes or
+        # WAKE, remembered for the next start from the controls) and when the one going now ends (also saved).
+        self._manual_store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.manual")
+        self.length: int | str | None = None
+        self.manual_until: dt.datetime | None = None
+        self._manual_end: CALLBACK_TYPE | None = None
+        self._manual_unsub: CALLBACK_TYPE | None = None
+        self._manual_off: CALLBACK_TYPE | None = None
 
     # ----- for entities -----
     @property
@@ -114,6 +126,22 @@ class NightRunner:
     def _studies(self) -> StudyLibrary:
         return self.hass.data[DOMAIN]["studies"]
 
+    def _fresh_plan(self, now: dt.datetime) -> tuple[dict[str, Any] | None, bool]:
+        """The last plan, and whether it is fresh: a failed Oura check since (Oura briefly down) doesn't make it
+        unusable."""
+        plan = self.coordinator.data
+        return plan, bool(plan) and (now - dt_util.parse_datetime(plan["computed"])) < dt.timedelta(hours=PLAN_FRESH_HOURS)
+
+    def wake_time(self, now: dt.datetime) -> dt.datetime:
+        """The next wake-up, as tonight's program would end (the plan's morning, else the settings'): what "Runs for:
+        until wake-up" runs to. At most MANUAL_MAX_MIN away."""
+        length = int(self.entry.options.get(CONF_LENGTH, DEFAULT_LENGTH))
+        plan, fresh = self._fresh_plan(now)
+        mornings = plan["mornings"] if fresh else program.fallback_mornings(self.entry.options.get(CONF_MORNINGS), length)
+        end, _ = program.morning_end(mornings, now, length)
+        cap = now + dt.timedelta(minutes=MANUAL_MAX_MIN)
+        return min(end, cap) if end else min(now + dt.timedelta(minutes=length), cap)
+
     # ----- start / stop -----
     def preview(self, now: dt.datetime) -> dict[str, Any]:
         """Tonight's run if it started at `now`: the plan's steps if it is fresh, else the normal program; fitted to
@@ -121,9 +149,7 @@ class NightRunner:
         o = self.entry.options
         length = int(o.get(CONF_LENGTH, DEFAULT_LENGTH))
         normal, source = self.coordinator.base_program()  # with the AI biorhythm on: its fallback
-        # The last plan, if it is fresh: a failed Oura check since (Oura briefly down) doesn't make it unusable.
-        plan = self.coordinator.data
-        fresh = bool(plan) and (now - dt_util.parse_datetime(plan["computed"])) < dt.timedelta(hours=PLAN_FRESH_HOURS)
+        plan, fresh = self._fresh_plan(now)
         fallback = program.fallback_mornings(o.get(CONF_MORNINGS), length)
         mornings = plan["mornings"] if fresh else fallback
         steps = plan["steps"] if fresh else normal
@@ -192,6 +218,7 @@ class NightRunner:
     async def async_start(self, context: Context | None = None) -> None:
         if self.running:
             return
+        await self._manual_stop()  # the program decides from now on
         if self.coordinator.ai_mode:
             await self.coordinator.async_design_now(AI_START_WAIT_S)
         now = dt_util.now()
@@ -254,6 +281,7 @@ class NightRunner:
     async def async_restore(self) -> None:
         """After a restart: carry on with a run that should still be going."""
         self.last = await self._last_store.async_load()
+        await self._manual_restore()
         self.observations = ((await self._learn_store.async_load()) or {}).get("observations") or []
         self.update_suggestions()
         self._notify()  # the sensors were drawn before this was read
@@ -315,6 +343,7 @@ class NightRunner:
     async def async_shutdown(self) -> None:
         """Unloading (or HA stopping): leave the device and the saved run as they are."""
         self._cancel()
+        self._manual_unlisten()
         self.device.cancel()
         if self._unsub_state:
             self._unsub_state()
@@ -336,8 +365,126 @@ class NightRunner:
         if change.get("hvac_mode") == "off" and self.running:
             await self.async_stop("switched off by hand", turn_off=True)
             return
+        was_off = self.device.is_off
         _, left = self._step_left()
         await self.device.async_adjust(change, left)
+        if self.running:
+            return
+        # Without a program: "Runs for".
+        mode, preset = change.get("hvac_mode"), change.get("preset_mode")
+        if mode == "off":
+            await self._manual_stop()
+        elif (mode is not None or preset is not None) and was_off:
+            # Started from the controls: it runs as long as last picked (none picked yet: the bed's own timer).
+            if self.length is not None:
+                await self._manual_begin(self.length, set_timer=preset is None)
+        elif mode is not None and preset is None and self.manual_until:
+            # A mode change restarts a BedJet's own timer: back to this run's end.
+            await self.device.async_run_for(self._manual_left())
+
+    # ----- a run without a program: "Runs for" -----
+    async def async_run_for(self, length: int | str) -> None:
+        """How long the bed runs without a program: minutes, or WAKE (the next wake-up). Applied now if the bed is on
+        (from now), and remembered for the next start from the controls. Nothing during a program (it decides)."""
+        if self.running:
+            return
+        self.length = WAKE if length == WAKE else min(int(length), MANUAL_MAX_MIN)
+        if self.device.available and not self.device.is_off:
+            await self._manual_begin(self.length)
+        else:
+            await self._manual_save()
+            self._notify()
+
+    def _manual_left(self) -> int:
+        if not self.manual_until:
+            return 0
+        return max(1, math.ceil((self.manual_until - dt_util.now()).total_seconds() / 60))
+
+    async def _manual_begin(self, length: int | str, until: dt.datetime | None = None, set_timer: bool = True) -> None:
+        now = dt_util.now()
+        if until is None:
+            until = self.wake_time(now) if length == WAKE else now + dt.timedelta(minutes=int(length))
+        self._manual_unlisten()
+        self.manual_until = until
+        self._manual_end = async_track_point_in_time(self.hass, self._manual_over, until)
+        self._manual_unsub = async_track_state_change_event(self.hass, self.device.entity_id, self._manual_state)
+        await self._manual_save()
+        _LOGGER.info("%s: runs without a program until %s", self.entry.title, _ampm(dt_util.as_local(until)))
+        self._notify()
+        if set_timer:
+            await self.device.async_run_for(self._manual_left())
+
+    def _manual_unlisten(self) -> None:
+        for name in ("_manual_end", "_manual_unsub", "_manual_off"):
+            if unsub := getattr(self, name):
+                unsub()
+                setattr(self, name, None)
+
+    async def _manual_stop(self) -> None:
+        """The run without a program is over (switched off, its time up, or a program starting)."""
+        if self.manual_until is None:
+            return
+        self._manual_unlisten()
+        self.manual_until = None
+        if not self.running:
+            self.device.cancel()  # (a BedJet's timer top-up)
+        await self._manual_save()
+        self._notify()
+
+    async def _manual_save(self) -> None:
+        await self._manual_store.async_save(
+            {"length": self.length, "until": self.manual_until.isoformat() if self.manual_until else None})
+
+    async def _manual_restore(self) -> None:
+        saved = await self._manual_store.async_load() or {}
+        self.length = saved.get("length")
+        until = dt_util.parse_datetime(saved["until"]) if saved.get("until") else None
+        if until is None or (await self._store.async_load()):
+            return
+        now = dt_util.now()
+        if until > now and not self.device.is_off:
+            # Carry on: our end again, and the BedJet's timer in the background (its Bluetooth link may still be
+            # connecting).
+            await self._manual_begin(self.length, until=until, set_timer=False)
+            self.entry.async_create_background_task(self.hass, self.device.async_run_for(self._manual_left()),
+                                                    f"{DOMAIN} run for")
+            return
+        if until <= now and now - until < MANUAL_LATE_OFF and self.device.available and not self.device.is_off:
+            _LOGGER.info("%s: its run without a program ended during the restart: switched off", self.entry.title)
+            await self.device.async_turn_off()
+        await self._manual_store.async_save({"length": self.length, "until": None})
+
+    @callback
+    def _manual_over(self, _now: dt.datetime) -> None:
+        self._manual_end = None
+        self.entry.async_create_background_task(self.hass, self._manual_finish(), f"{DOMAIN} run for")
+
+    async def _manual_finish(self) -> None:
+        if self.running or self.manual_until is None:
+            return
+        _LOGGER.info("%s: its run without a program is over", self.entry.title)
+        await self._manual_stop()
+        try:
+            await self.device.async_turn_off()
+        except Exception:  # noqa: BLE001 - a BedJet's own timer switches it off too
+            _LOGGER.warning("%s: couldn't switch the device off", self.entry.title, exc_info=True)
+
+    @callback
+    def _manual_state(self, event: Event[EventStateChangedData]) -> None:
+        """Switched off another way (its remote, its own timer): the run is over, after OFF_GRACE_S (not a blip)."""
+        new = event.data["new_state"]
+        if new is not None and new.state != "off":
+            if self._manual_off:
+                self._manual_off()
+                self._manual_off = None
+            return
+        if new is not None and not self._manual_off:
+            self._manual_off = async_call_later(self.hass, OFF_GRACE_S, self._manual_off_for_a_while)
+
+    async def _manual_off_for_a_while(self, _now: dt.datetime) -> None:
+        self._manual_off = None
+        if self.device.is_off:
+            await self._manual_stop()
 
     async def async_hold(self, hold: bool = True) -> None:
         """Hold the bed as it is now for the rest of the night: the next steps leave its settings alone (a BedJet's

@@ -210,6 +210,14 @@ class ClimateBed:
     async def async_keep(self, minutes: int, last: bool) -> None:
         """A step while the program is held: the settings stay as they are."""
 
+    async def async_run_for(self, minutes: int) -> None:
+        """A run without a program lasts `minutes` from now. Sleep Climate switches the bed off at the end itself; a
+        bed with its own run timer sets it to match."""
+
+    def timer_entity(self) -> str | None:
+        """The bed's own run timer (minutes left), if it has one."""
+        return None
+
     def cancel(self) -> None:
         """The program is over or unloading: nothing of this bed's own is left waiting."""
 
@@ -272,6 +280,18 @@ class BedJetBed(ClimateBed):
         # Held: the BedJet's own timer still has to last to this step's end, or it switches off on its own.
         if not self.is_off:
             await self._set_timer(minutes + (0 if last else TIMER_MARGIN_MIN))
+
+    async def async_run_for(self, minutes: int) -> None:
+        # Just started: wait (up to 30 s) for it to report on; still off then (switched off again), leave it.
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 30
+        while self.is_off and loop.time() < end:
+            await asyncio.sleep(1)
+        if not self.is_off:
+            await self._set_timer(minutes)
+
+    def timer_entity(self) -> str | None:
+        return self._timer()
 
     async def _set_timer(self, want: int) -> None:
         timer = self._timer()

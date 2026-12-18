@@ -30,10 +30,16 @@ class NightProgramSwitch(SleepClimateEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        run = self.data.runner.run
+        runner = self.data.runner
+        # Without a program: how long a run from the controls lasts (run_length: minutes or "wake") and when the one
+        # going now ends (turns_off_at).
+        manual = {"run_length": runner.length,
+                  "turns_off_at": runner.manual_until.isoformat() if runner.manual_until else None}
+        run = runner.run
         if not run:
-            return None
-        return {"started": run["started"], "ends": run["end"], "summary": run["summary"], "hold": bool(run.get("hold"))}
+            return manual
+        return {"started": run["started"], "ends": run["end"], "summary": run["summary"], "hold": bool(run.get("hold")),
+                **manual}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.data.runner.async_start(self._context)

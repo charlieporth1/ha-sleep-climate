@@ -1,5 +1,5 @@
-"""Services for the card's controls (and automations): change the bed now, hold it for the night, or put it back to
-the plan."""
+"""Services for the card's controls (and automations): change the bed now, hold it for the night, put it back to the
+plan, or say how long it runs without a program."""
 from __future__ import annotations
 
 import voluptuous as vol
@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, service
 
 from .const import DOMAIN
+from .runner import MANUAL_MAX_MIN, WAKE
 
 ADJUST_SCHEMA = {
     vol.Optional("temperature"): vol.Coerce(float),
@@ -28,6 +29,10 @@ async def _hold(entity, call) -> None:
     await entity.data.runner.async_hold(call.data.get("hold", True))
 
 
+async def _run_for(entity, call) -> None:
+    await entity.data.runner.async_run_for(call.data["length"])
+
+
 async def _back_to_plan(entity, call) -> None:
     await entity.data.runner.async_back_to_plan()
 
@@ -40,5 +45,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass, DOMAIN, "hold", entity_domain=SWITCH_DOMAIN, schema={vol.Optional("hold", default=True): cv.boolean},
         func=_hold)
+    service.async_register_platform_entity_service(
+        hass, DOMAIN, "run_for", entity_domain=SWITCH_DOMAIN,
+        schema={vol.Required("length"): vol.Any(WAKE, vol.All(vol.Coerce(int), vol.Range(min=5, max=MANUAL_MAX_MIN)))},
+        func=_run_for)
     service.async_register_platform_entity_service(
         hass, DOMAIN, "back_to_plan", entity_domain=SWITCH_DOMAIN, schema=None, func=_back_to_plan)
